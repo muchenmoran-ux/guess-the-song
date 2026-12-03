@@ -1,8 +1,9 @@
-const socket=io();let roomCode='',isHost=false,currentMode='classic',roundTimer=null,clipStopTimer=null,audioStarted=false,latestRoom=null,serverClockOffset=0;
+const socket=io();const playerId=(()=>{let id=localStorage.getItem('guessSongPlayerId');if(!id){id=crypto.randomUUID();localStorage.setItem('guessSongPlayerId',id)}return id})();let roomCode='',isHost=false,currentMode='classic',roundTimer=null,clipStopTimer=null,audioStarted=false,latestRoom=null,serverClockOffset=0;
 const $=id=>document.getElementById(id);$('audio').volume=0.7;const show=(id,on=true)=>$(id).classList.toggle('hidden',!on);const toast=msg=>{const t=$('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2600)};
 function screen(name){document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));$(name).classList.add('active')}
 let clockSamples=[];
 socket.on('connect',()=>{
+ socket.emit('profile:get',{playerId,name:$('hostName').value||'音乐玩家'});
  clockSamples=[];
  for(let i=0;i<5;i++) setTimeout(()=>{
   const clientSentAt=Date.now();socket.emit('clock:ping',{clientSentAt});
@@ -12,8 +13,8 @@ socket.on('clock:pong',({clientSentAt,serverTime})=>{
  const receivedAt=Date.now();clockSamples.push({rtt:receivedAt-clientSentAt,offset:serverTime-(clientSentAt+receivedAt)/2});
  if(clockSamples.length>=5){const best=clockSamples.reduce((a,b)=>b.rtt<a.rtt?b:a);serverClockOffset=best.offset;}
 });
-$('createBtn').onclick=()=>socket.emit('room:create',{name:$('hostName').value,mode:$('hostMode').value,rounds:Number($('roundCount').value),clipDuration:Number($('clipDuration').value)});
-$('joinBtn').onclick=()=>socket.emit('room:join',{name:$('joinName').value,code:$('roomCode').value.trim().toUpperCase()});
+$('createBtn').onclick=()=>socket.emit('room:create',{name:$('hostName').value,mode:$('hostMode').value,rounds:Number($('roundCount').value),clipDuration:Number($('clipDuration').value),playerId});
+$('joinBtn').onclick=()=>socket.emit('room:join',{name:$('joinName').value,code:$('roomCode').value.trim().toUpperCase(),playerId});
 $('roomCode').addEventListener('input',e=>e.target.value=e.target.value.toUpperCase());
 socket.on('room:joined',d=>{roomCode=d.code;isHost=d.host;screen('room');$('roomCodeLabel').textContent=roomCode;$('startBtn').classList.toggle('hidden',!isHost);$('readyBtn').classList.toggle('hidden',isHost);toast(isHost?'房间创建成功！':'成功加入房间！')});
 socket.on('notice',d=>toast(d.message));socket.on('game:error',d=>toast(d.message));
@@ -47,7 +48,12 @@ $('answerArea').addEventListener('submit',e=>{if(e.target.id==='answerForm'){e.p
 socket.on('answer:buzzed',d=>{if(d.playerId===socket.id){show('buzzInput',true);$('feedback').textContent='你抢到了！快输入歌名！';}else $('feedback').textContent=`${d.name} 抢到了答题权！`});
 socket.on('answer:result',d=>{$('feedback').textContent=d.correct?`答对了！ +${d.points} 分 🎉`:'答错了，再接再厉！';});
 socket.on('round:reveal',d=>{clearInterval(roundTimer);clearTimeout(clipStopTimer);audioStarted=false;$('audio').pause();show('reveal',true);$('reveal').innerHTML=`<small>正确答案</small><b>${escapeHtml(d.title)}</b><small>${escapeHtml(d.artist)} · ${escapeHtml(d.language)}</small>`;$('listenText').textContent='本轮结束！';$('answerArea').innerHTML='';if(isHost)show('nextBtn',true)});
-$('nextBtn').onclick=()=>socket.emit('game:next');$('skipRoundBtn').onclick=()=>{if(confirm('确定跳过当前歌曲？'))socket.emit('host:skip')};$('endGameBtn').onclick=()=>{if(confirm('确定结束本局游戏？'))socket.emit('host:end')};$('volumeControl').oninput=e=>{const value=Number(e.target.value);$('audio').volume=value/100;$('volumeValue').textContent=value+'%'};socket.on('game:finished',d=>{show('hostControls',false);show('gameActive',false);show('finished',true);$('finalScores').innerHTML=d.players.map((p,i)=>`<div class="score-row"><span>${['🥇','🥈','🥉'][i]||`${i+1}.`} ${escapeHtml(p.name)}</span><b>${p.score} PTS</b></div>`).join('');$('finalScores').classList.remove('leaderboard');void $('finalScores').offsetWidth;$('finalScores').classList.add('leaderboard');});$('restartBtn').onclick=()=>socket.emit('game:restart');
+$('nextBtn').onclick=()=>socket.emit('game:next');$('skipRoundBtn').onclick=()=>{if(confirm('确定跳过当前歌曲？'))socket.emit('host:skip')};$('endGameBtn').onclick=()=>{if(confirm('确定结束本局游戏？'))socket.emit('host:end')};$('volumeControl').oninput=e=>{const value=Number(e.target.value);$('audio').volume=value/100;$('volumeValue').textContent=value+'%'};socket.on('profile:data',d=>{renderProfile(d.profile);renderLeaderboard(d.leaderboard)});
+socket.on('profile:update',d=>{renderProfile(d.profile);toast('本局获得 '+d.xpEarned+' XP！')});
+socket.on('leaderboard:update',d=>renderLeaderboard(d.players));
+function renderProfile(p){$('profileName').textContent=p.name;$('profileAvatar').textContent=(p.name||'♫').slice(0,1);$('profileLevel').textContent='LV.'+p.level+' · '+(p.level>=10?'音乐传奇':p.level>=5?'资深乐迷':p.level>=3?'进阶玩家':'新手');$('xpBar').style.width=p.progress+'%';$('xpText').textContent=p.xp+' XP · '+(p.nextLevelXp-p.xp)+' XP 升级';$('profileWins').textContent=p.wins;$('profileGames').textContent=p.games}
+function renderLeaderboard(players){$('globalLeaderboard').innerHTML=players.length?players.map(p=>`<div class="global-rank-row"><span class="rank-num">${p.rank}</span><span class="rank-name">${escapeHtml(p.name)}</span><span class="rank-level">LV.${p.level}</span><span class="rank-xp">${p.xp} XP</span></div>`).join(''):'<p class="muted">还没有玩家记录，完成一局后登上榜单！</p>'}
+socket.on('game:finished',d=>{show('hostControls',false);show('gameActive',false);show('finished',true);$('finalScores').innerHTML=d.players.map((p,i)=>`<div class="score-row"><span>${['🥇','🥈','🥉'][i]||`${i+1}.`} ${escapeHtml(p.name)}</span><b>${p.score} PTS</b></div>`).join('');$('finalScores').classList.remove('leaderboard');void $('finalScores').offsetWidth;$('finalScores').classList.add('leaderboard');});$('restartBtn').onclick=()=>socket.emit('game:restart');
 $('openUpload').onclick=()=>{$('uploadModal').classList.remove('hidden');loadTracks()};$('closeUpload').onclick=()=>$('uploadModal').classList.add('hidden');$('uploadModal').onclick=e=>{if(e.target.id==='uploadModal')$('uploadModal').classList.add('hidden')};
 $('uploadForm').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);$('uploadMessage').textContent='正在上传…';try{const r=await fetch('/api/tracks',{method:'POST',body:fd});const d=await r.json();if(!r.ok)throw Error(d.error||'上传失败');$('uploadMessage').textContent='上传成功！';e.target.reset();loadTracks()}catch(err){$('uploadMessage').textContent=err.message}};
 async function loadTracks(){try{const r=await fetch('/api/tracks');const tracks=await r.json();$('trackList').innerHTML=tracks.length?tracks.map(t=>`<div class="track"><span>♫ ${escapeHtml(t.title)} — ${escapeHtml(t.artist)} <small>(${escapeHtml(t.language)})</small></span><button data-id="${t.id}">删除</button></div>`).join(''):'<p class="muted">歌库还没有歌曲，上传你的第一首吧。</p>';$('trackList').querySelectorAll('button').forEach(b=>b.onclick=async()=>{if(confirm('确定删除这首歌？')){await fetch('/api/tracks/'+b.dataset.id,{method:'DELETE'});loadTracks()}})}catch{}};
