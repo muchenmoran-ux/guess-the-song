@@ -1,6 +1,17 @@
-const socket=io();let roomCode='',isHost=false,currentMode='classic',roundTimer=null,audioStarted=false,latestRoom=null;
+const socket=io();let roomCode='',isHost=false,currentMode='classic',roundTimer=null,audioStarted=false,latestRoom=null,serverClockOffset=0;
 const $=id=>document.getElementById(id);const show=(id,on=true)=>$(id).classList.toggle('hidden',!on);const toast=msg=>{const t=$('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2600)};
 function screen(name){document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));$(name).classList.add('active')}
+let clockSamples=[];
+socket.on('connect',()=>{
+ clockSamples=[];
+ for(let i=0;i<5;i++) setTimeout(()=>{
+  const clientSentAt=Date.now();socket.emit('clock:ping',{clientSentAt});
+ },i*120);
+});
+socket.on('clock:pong',({clientSentAt,serverTime})=>{
+ const receivedAt=Date.now();clockSamples.push({rtt:receivedAt-clientSentAt,offset:serverTime-(clientSentAt+receivedAt)/2});
+ if(clockSamples.length>=5){const best=clockSamples.reduce((a,b)=>b.rtt<a.rtt?b:a);serverClockOffset=best.offset;}
+});
 $('createBtn').onclick=()=>socket.emit('room:create',{name:$('hostName').value,mode:$('hostMode').value,rounds:Number($('roundCount').value)});
 $('joinBtn').onclick=()=>socket.emit('room:join',{name:$('joinName').value,code:$('roomCode').value.trim().toUpperCase()});
 $('roomCode').addEventListener('input',e=>e.target.value=e.target.value.toUpperCase());
@@ -11,13 +22,24 @@ function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':
 $('readyBtn').onclick=()=>{socket.emit('player:ready');$('readyBtn').textContent='已准备 ✓';$('readyBtn').disabled=true};$('startBtn').onclick=()=>socket.emit('game:start');
 $('copyCode').onclick=async()=>{try{await navigator.clipboard.writeText(roomCode);toast('邀请码已复制')}catch{toast('房间邀请码：'+roomCode)}};
 $('leaveBtn').onclick=()=>{location.reload()};
+socket.on('round:prepare',d=>{
+ const audio=$('audio');audio.pause();audio.preload='auto';audio.src=d.audioUrl;audio.load();
+ const ready=()=>socket.emit('round:ready');
+ if(audio.readyState>=3) ready();
+ else {
+  let sent=false;const done=()=>{if(sent)return;sent=true;audio.removeEventListener('canplay',done);audio.removeEventListener('error',done);ready();};
+  audio.addEventListener('canplay',done,{once:true});audio.addEventListener('error',done,{once:true});
+  setTimeout(done,6000);
+ }
+});
 socket.on('round:start',d=>{audioStarted=false;show('gameIdle',false);show('gameActive',true);show('finished',false);show('reveal',false);show('nextBtn',false);$('feedback').textContent='';$('roundLabel').textContent=`ROUND ${String(d.round).padStart(2,'0')} / ${d.total}`;$('modeLabel').textContent=d.mode.toUpperCase()+' MODE';$('listenText').textContent='仔细听，猜猜这是什么歌！';$('answerArea').innerHTML='';
  if(d.mode==='choice'){$('answerArea').innerHTML=`<div class="choice-grid">${d.choices.map(c=>`<button class="choice" data-answer="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('')}</div>`;$('answerArea').querySelectorAll('button').forEach(b=>b.onclick=()=>submitAnswer(b.dataset.answer));}
  else if(d.mode==='buzzer'){$('answerArea').innerHTML='<button class="buzz-btn" id="buzzBtn">抢答！<br><small>BUZZ IN</small></button><div id="buzzInput" class="hidden"><form id="answerForm"><input id="answerInput" placeholder="抢到后输入歌名"><button class="btn primary">提交</button></form></div>';$('buzzBtn').onclick=()=>socket.emit('answer:buzz');}
  else $('answerArea').innerHTML='<form id="answerForm"><input id="answerInput" placeholder="输入歌曲名称..." autocomplete="off"><button class="btn primary" type="submit">提交答案</button></form>';
  const form=$('answerForm');if(form)form.onsubmit=e=>{e.preventDefault();submitAnswer($('answerInput').value)};
- const audio=$('audio');audio.pause();audio.src=d.audioUrl;audio.currentTime=0;const wait=Math.max(0,d.startedAt-Date.now());setTimeout(()=>{audio.play().then(()=>audioStarted=true).catch(()=>toast('浏览器阻止自动播放，请点击页面后重试播放'));},wait);
- clearInterval(roundTimer);const tick=()=>{const remain=Math.max(0,Math.ceil((d.startedAt+d.duration*1000-Date.now())/1000));$('timer').textContent=remain;if(remain===0)clearInterval(roundTimer)};tick();roundTimer=setInterval(tick,250);
+ const audio=$('audio');const wait=Math.max(0,d.startedAt-(Date.now()+serverClockOffset));
+ setTimeout(()=>{audio.play().then(()=>audioStarted=true).catch(()=>toast('浏览器阻止自动播放，请点击页面后重试播放'));},wait);
+ clearInterval(roundTimer);const tick=()=>{const now=Date.now()+serverClockOffset;const remain=Math.max(0,Math.ceil((d.startedAt+d.duration*1000-now)/1000));$('timer').textContent=remain;if(remain===0)clearInterval(roundTimer)};tick();roundTimer=setInterval(tick,250);
 });
 function submitAnswer(answer){if(!answer.trim())return;socket.emit('answer:submit',{answer});$('feedback').textContent='答案已提交，等待结果…';$('answerArea').querySelectorAll('button,input').forEach(x=>x.disabled=true)}
 $('answerArea').addEventListener('submit',e=>{if(e.target.id==='answerForm'){e.preventDefault();const input=e.target.querySelector('input');if(input)submitAnswer(input.value)}});
