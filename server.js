@@ -68,13 +68,13 @@ function startRound(room) {
   choices.sort(()=>Math.random()-.5);
   const duration=room.mode==='classic'?18:room.mode==='choice'?15:room.mode==='buzzer'?20:12;
   room.current={track,choices,startedAt:null,duration,buzzer:null,answered:[],revealed:false,readyPlayers:new Set(),preparing:true};
-  io.to(room.code).emit('round:prepare',{round:room.round,mode:room.mode,audioUrl:track.url,choices:room.mode==='choice'?choices:[],total:room.rounds});
+  io.to(room.code).emit('round:prepare',{round:room.round,mode:room.mode,audioUrl:track.url,choices:room.mode==='choice'?choices:[],total:room.rounds,clipDuration:room.clipDuration||10});
   emitRoom(room);
   const beginRound=()=>{
     if(!room.current || room.current.track.id!==track.id || !room.current.preparing) return;
     room.current.preparing=false;
     room.current.startedAt=Date.now()+1800;
-    io.to(room.code).emit('round:start',{round:room.round,mode:room.mode,startedAt:room.current.startedAt,duration, audioUrl:track.url, choices:room.mode==='choice'?choices:[], total:room.rounds});
+    io.to(room.code).emit('round:start',{round:room.round,mode:room.mode,startedAt:room.current.startedAt,duration, audioUrl:track.url, choices:room.mode==='choice'?choices:[], total:room.rounds, clipDuration:room.clipDuration||10});
     emitRoom(room);
     clearTimeout(room.roundTimer);
     room.roundTimer=setTimeout(()=>endRound(room),duration*1000+1800);
@@ -100,9 +100,9 @@ io.on('connection', socket => {
   socket.on('clock:ping', ({clientSentAt}={}) => {
     socket.emit('clock:pong',{clientSentAt,serverTime:Date.now()});
   });
-  socket.on('room:create', ({name,mode='classic',rounds=10}={}) => {
+  socket.on('room:create', ({name,mode='classic',rounds=10,clipDuration=10}={}) => {
     let c; do { c=code(); } while(rooms.has(c));
-    const room={code:c,hostId:socket.id,players:new Map(),mode:['classic','buzzer','choice','mix'].includes(mode)?mode:'classic',rounds:Math.min(20,Math.max(5,Number(rounds)||10)),round:0,status:'lobby',used:[],current:null};
+    const room={code:c,hostId:socket.id,players:new Map(),mode:['classic','buzzer','choice','mix'].includes(mode)?mode:'classic',rounds:Math.min(20,Math.max(5,Number(rounds)||10)),clipDuration:Math.min(20,Math.max(5,Number(clipDuration)||10)),round:0,status:'lobby',used:[],current:null};
     room.players.set(socket.id,{id:socket.id,name:cleanName(name),score:0,ready:true,online:true}); rooms.set(c,room); socket.join(c); socket.emit('room:joined',{code:c,host:true}); emitRoom(room);
   });
   socket.on('room:join',({code:c,name}={})=>{
@@ -130,6 +130,8 @@ io.on('connection', socket => {
     emitRoom(room);
   });
   socket.on('answer:buzz',()=>{const room=[...rooms.values()].find(r=>r.players.has(socket.id)); if(!room||!room.current||room.current.revealed||room.current.buzzer)return; room.current.buzzer=socket.id; io.to(room.code).emit('answer:buzzed',{playerId:socket.id,name:room.players.get(socket.id).name});});
+  socket.on('host:skip',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room||room.status!=='playing'||!room.current||room.current.revealed)return;endRound(room);});
+  socket.on('host:end',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room||room.status!=='playing')return;clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);if(room.current)room.current.revealed=true;room.status='finished';const players=[...room.players.values()].map(p=>({name:p.name,score:p.score})).sort((a,b)=>b.score-a.score);io.to(room.code).emit('game:finished',{players});emitRoom(room);});
   socket.on('game:next',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id); if(!room||room.status!=='playing'||!room.current?.revealed)return; clearTimeout(room.nextTimer); if(room.round>=room.rounds){room.status='finished';io.to(room.code).emit('game:finished',{players:[...room.players.values()].map(p=>({name:p.name,score:p.score})).sort((a,b)=>b.score-a.score)});emitRoom(room);}else startRound(room);});
   socket.on('game:restart',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room)return;clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);room.status='lobby';room.round=0;room.current=null;room.used=[];room.players.forEach(p=>p.score=0);emitRoom(room);});
   socket.on('disconnect',()=>{for(const [c,room] of rooms){if(room.players.has(socket.id)){room.current?.readyPlayers?.delete(socket.id);room.players.delete(socket.id);if(room.current?.preparing){const onlinePlayers=[...room.players.values()].filter(p=>p.online!==false);if(onlinePlayers.length && onlinePlayers.every(p=>room.current.readyPlayers.has(p.id))) room.beginRound?.();}if(room.hostId===socket.id){const next=room.players.values().next().value;if(next){room.hostId=next.id;io.to(c).emit('notice',{message:'房主已离开，房主权限已转交。'});}else{clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);rooms.delete(c);continue;}}emitRoom(room);}}});
