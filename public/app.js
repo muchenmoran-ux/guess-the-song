@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);$('audio').volume=0.7;const show=(id,on=
 function screen(name){document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));$(name).classList.add('active')}
 let clockSamples=[];
 socket.on('connect',()=>{
- socket.emit('profile:get',{playerId,name:$('hostName').value||'音乐玩家'});
+ socket.emit('profile:get',{playerId});
  clockSamples=[];
  for(let i=0;i<5;i++) setTimeout(()=>{
   const clientSentAt=Date.now();socket.emit('clock:ping',{clientSentAt});
