@@ -173,7 +173,7 @@ io.on('connection', socket => {
     const onlinePlayers=[...room.players.values()].filter(p=>p.online!==false);
     if(onlinePlayers.length && onlinePlayers.every(p=>room.current.readyPlayers.has(p.id))) room.beginRound?.();
   });
-  socket.on('game:start',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id); if(!room)return; if(room.status!=='lobby')return; if(!readTracks().length)return sendError(socket,'请先上传至少一首歌曲。'); room.status='playing'; room.round=0; room.used=[]; room.players.forEach(p=>p.score=0); emitRoom(room); startRound(room);});
+  socket.on('game:start',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id); if(!room)return; if(room.status!=='lobby')return; if(!readTracks().length)return sendError(socket,'请先上传至少一首歌曲。'); room.status='playing'; room.round=0; room.used=[]; room.resultsSaved=false; room.players.forEach(p=>p.score=0); emitRoom(room); startRound(room);});
   socket.on('answer:submit',({answer}={})=>{
     const room=[...rooms.values()].find(r=>r.players.has(socket.id)); if(!room||room.status!=='playing'||!room.current||room.current.revealed)return;
     const player=room.players.get(socket.id); if(room.mode==='buzzer' && room.current.buzzer!==socket.id) return sendError(socket,'先抢答成功才能提交答案。'); if(room.current.answered.includes(socket.id))return;
@@ -187,7 +187,7 @@ io.on('connection', socket => {
   socket.on('host:skip',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room||room.status!=='playing'||!room.current||room.current.revealed)return;endRound(room);});
   socket.on('host:end',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room||room.status!=='playing')return;if(room.current)room.current.revealed=true;finishGame(room);});
   socket.on('game:next',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id); if(!room||room.status!=='playing'||!room.current?.revealed)return; clearTimeout(room.nextTimer); if(room.round>=room.rounds)finishGame(room);else startRound(room);});
-  socket.on('game:restart',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room)return;clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);room.status='lobby';room.round=0;room.current=null;room.used=[];room.players.forEach(p=>p.score=0);emitRoom(room);});
+  socket.on('game:restart',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room)return;clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);room.status='lobby';room.round=0;room.current=null;room.used=[];room.resultsSaved=false;room.players.forEach(p=>p.score=0);emitRoom(room);});
   socket.on('disconnect',()=>{for(const [c,room] of rooms){if(room.players.has(socket.id)){room.current?.readyPlayers?.delete(socket.id);room.players.delete(socket.id);if(room.current?.preparing){const onlinePlayers=[...room.players.values()].filter(p=>p.online!==false);if(onlinePlayers.length && onlinePlayers.every(p=>room.current.readyPlayers.has(p.id))) room.beginRound?.();}if(room.hostId===socket.id){const next=room.players.values().next().value;if(next){room.hostId=next.id;io.to(c).emit('notice',{message:'房主已离开，房主权限已转交。'});}else{clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);rooms.delete(c);continue;}}emitRoom(room);}}});
 });
 
