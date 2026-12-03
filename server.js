@@ -13,9 +13,11 @@ const PORT = process.env.PORT || 3000;
 const MAX_PLAYERS = 10;
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
 const DATA_FILE = path.join(UPLOAD_DIR, 'tracks.json');
+const PLAYERS_FILE = path.join(UPLOAD_DIR, 'players.json');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
 if (!fs.existsSync(DATA_FILE)) fs.writeFileSync(DATA_FILE, '[]');
+if (!fs.existsSync(PLAYERS_FILE)) fs.writeFileSync(PLAYERS_FILE, '{}');
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/uploads', express.static(UPLOAD_DIR));
 app.use(express.json());
@@ -31,6 +33,52 @@ const upload = multer({ storage, limits: { fileSize: 20 * 1024 * 1024 }, fileFil
 
 const readTracks = () => JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
 const writeTracks = tracks => fs.writeFileSync(DATA_FILE, JSON.stringify(tracks, null, 2));
+const readPlayers = () => JSON.parse(fs.readFileSync(PLAYERS_FILE, 'utf8'));
+const writePlayers = players => fs.writeFileSync(PLAYERS_FILE, JSON.stringify(players, null, 2));
+const levelForXp = xp => { let level=1; while(xp>=level*level*100) level++; return level; };
+function publicProfile(profile) {
+  const level=levelForXp(profile.xp);
+  const currentLevelXp=(level-1)*(level-1)*100;
+  const nextLevelXp=level*level*100;
+  return {...profile,level,currentLevelXp,nextLevelXp,progress:Math.max(0,Math.min(100,Math.round((profile.xp-currentLevelXp)/(nextLevelXp-currentLevelXp)*100)))};
+}
+function getOrCreatePlayer(players,id,name) {
+  const safeId=String(id||'').slice(0,80);
+  if(!/^[a-zA-Z0-9_-]{12,80}$/.test(safeId)) return null;
+  if(!players[safeId]) players[safeId]={id:safeId,name:cleanName(name),xp:0,games:0,wins:0,totalScore:0,bestScore:0};
+  else if(name) players[safeId].name=cleanName(name);
+  return players[safeId];
+}
+function leaderboard(players) {
+  return Object.values(players).sort((a,b)=>b.xp-a.xp||b.wins-a.wins||b.bestScore-a.bestScore).slice(0,10).map((p,i)=>({...publicProfile(p),rank:i+1}));
+}
+function saveGameResults(room) {
+  if(room.resultsSaved) return;
+  room.resultsSaved=true;
+  const profiles=readPlayers();
+  const ranked=[...room.players.values()].sort((a,b)=>b.score-a.score);
+  ranked.forEach((player,index)=>{
+    if(!player.playerKey) return;
+    const profile=getOrCreatePlayer(profiles,player.playerKey,player.name);
+    if(!profile) return;
+    const award=50+Math.floor(player.score/10)+(index===0?50:0);
+    profile.xp+=award;profile.games+=1;profile.totalScore+=player.score;
+    profile.bestScore=Math.max(profile.bestScore,player.score);
+    if(index===0) profile.wins+=1;
+    io.to(player.id).emit('profile:update',{profile:publicProfile(profile),xpEarned:award});
+  });
+  writePlayers(profiles);
+  io.emit('leaderboard:update',{players:leaderboard(profiles)});
+}
+function finishGame(room) {
+  if(room.status==='finished') return;
+  clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);
+  room.status='finished';
+  saveGameResults(room);
+  const players=[...room.players.values()].map(p=>({name:p.name,score:p.score})).sort((a,b)=>b.score-a.score);
+  io.to(room.code).emit('game:finished',{players});
+  emitRoom(room);
+}
 app.get('/api/tracks', (_, res) => res.json(readTracks().map(({id,title,artist,language}) => ({id,title,artist,language}))));
 app.post('/api/tracks', upload.single('audio'), (req, res) => {
   if (!req.file) return res.status(400).json({error:'请选择音频文件'});
@@ -90,26 +138,32 @@ function endRound(room) {
   emitRoom(room);
   clearTimeout(room.nextTimer);
   room.nextTimer=setTimeout(()=>{
-    if(room.round>=room.rounds) { room.status='finished'; io.to(room.code).emit('game:finished',{players:[...room.players.values()].map(p=>({name:p.name,score:p.score})).sort((a,b)=>b.score-a.score)}); emitRoom(room); }
+    if(room.round>=room.rounds) finishGame(room);
     else startRound(room);
   },5000);
 }
 function normalize(s) { return String(s||'').toLowerCase().normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu,''); }
 
 io.on('connection', socket => {
+  socket.on('profile:get',({playerId,name}={})=>{
+    const players=readPlayers();const profile=getOrCreatePlayer(players,playerId,name);
+    if(!profile)return sendError(socket,'玩家资料编号无效，请刷新网页重试。');
+    writePlayers(players);
+    socket.emit('profile:data',{profile:publicProfile(profile),leaderboard:leaderboard(players)});
+  });
   socket.on('clock:ping', ({clientSentAt}={}) => {
     socket.emit('clock:pong',{clientSentAt,serverTime:Date.now()});
   });
-  socket.on('room:create', ({name,mode='classic',rounds=10,clipDuration=10}={}) => {
+  socket.on('room:create', ({name,mode='classic',rounds=10,clipDuration=10,playerId}={}) => {
     let c; do { c=code(); } while(rooms.has(c));
     const room={code:c,hostId:socket.id,players:new Map(),mode:['classic','buzzer','choice','mix'].includes(mode)?mode:'classic',rounds:Math.min(20,Math.max(5,Number(rounds)||10)),clipDuration:Math.min(20,Math.max(5,Number(clipDuration)||10)),round:0,status:'lobby',used:[],current:null};
-    room.players.set(socket.id,{id:socket.id,name:cleanName(name),score:0,ready:true,online:true}); rooms.set(c,room); socket.join(c); socket.emit('room:joined',{code:c,host:true}); emitRoom(room);
+    const playerProfile=getOrCreatePlayer(readPlayers(),playerId,name);if(!playerProfile)return sendError(socket,'玩家资料编号无效，请刷新网页重试。');room.players.set(socket.id,{id:socket.id,playerKey:playerProfile.id,name:cleanName(name),score:0,ready:true,online:true}); rooms.set(c,room); socket.join(c); socket.emit('room:joined',{code:c,host:true}); emitRoom(room);
   });
-  socket.on('room:join',({code:c,name}={})=>{
+  socket.on('room:join',({code:c,name,playerId}={})=>{
     const room=rooms.get(String(c||'').toUpperCase()); if(!room) return sendError(socket,'找不到这个房间，请检查邀请码。');
     if(room.status!=='lobby') return sendError(socket,'游戏已经开始，暂时不能加入。');
     if(room.players.size>=MAX_PLAYERS) return sendError(socket,'房间已满，最多10位玩家。');
-    room.players.set(socket.id,{id:socket.id,name:cleanName(name),score:0,ready:false,online:true}); socket.join(room.code); socket.emit('room:joined',{code:room.code,host:false}); emitRoom(room);
+    const playerProfile=getOrCreatePlayer(readPlayers(),playerId,name);if(!playerProfile)return sendError(socket,'玩家资料编号无效，请刷新网页重试。');room.players.set(socket.id,{id:socket.id,playerKey:playerProfile.id,name:cleanName(name),score:0,ready:false,online:true}); socket.join(room.code); socket.emit('room:joined',{code:room.code,host:false}); emitRoom(room);
   });
   socket.on('player:ready',()=>{const room=[...rooms.values()].find(r=>r.players.has(socket.id)); if(!room)return; room.players.get(socket.id).ready=true; emitRoom(room);});
   socket.on('round:ready',()=>{
@@ -131,8 +185,8 @@ io.on('connection', socket => {
   });
   socket.on('answer:buzz',()=>{const room=[...rooms.values()].find(r=>r.players.has(socket.id)); if(!room||!room.current||room.current.revealed||room.current.buzzer)return; room.current.buzzer=socket.id; io.to(room.code).emit('answer:buzzed',{playerId:socket.id,name:room.players.get(socket.id).name});});
   socket.on('host:skip',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room||room.status!=='playing'||!room.current||room.current.revealed)return;endRound(room);});
-  socket.on('host:end',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room||room.status!=='playing')return;clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);if(room.current)room.current.revealed=true;room.status='finished';const players=[...room.players.values()].map(p=>({name:p.name,score:p.score})).sort((a,b)=>b.score-a.score);io.to(room.code).emit('game:finished',{players});emitRoom(room);});
-  socket.on('game:next',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id); if(!room||room.status!=='playing'||!room.current?.revealed)return; clearTimeout(room.nextTimer); if(room.round>=room.rounds){room.status='finished';io.to(room.code).emit('game:finished',{players:[...room.players.values()].map(p=>({name:p.name,score:p.score})).sort((a,b)=>b.score-a.score)});emitRoom(room);}else startRound(room);});
+  socket.on('host:end',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room||room.status!=='playing')return;if(room.current)room.current.revealed=true;finishGame(room);});
+  socket.on('game:next',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id); if(!room||room.status!=='playing'||!room.current?.revealed)return; clearTimeout(room.nextTimer); if(room.round>=room.rounds)finishGame(room);else startRound(room);});
   socket.on('game:restart',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room)return;clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);room.status='lobby';room.round=0;room.current=null;room.used=[];room.players.forEach(p=>p.score=0);emitRoom(room);});
   socket.on('disconnect',()=>{for(const [c,room] of rooms){if(room.players.has(socket.id)){room.current?.readyPlayers?.delete(socket.id);room.players.delete(socket.id);if(room.current?.preparing){const onlinePlayers=[...room.players.values()].filter(p=>p.online!==false);if(onlinePlayers.length && onlinePlayers.every(p=>room.current.readyPlayers.has(p.id))) room.beginRound?.();}if(room.hostId===socket.id){const next=room.players.values().next().value;if(next){room.hostId=next.id;io.to(c).emit('notice',{message:'房主已离开，房主权限已转交。'});}else{clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);rooms.delete(c);continue;}}emitRoom(room);}}});
 });
