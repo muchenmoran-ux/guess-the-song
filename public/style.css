@@ -16,3 +16,24 @@
 .leaderboard .score-row:first-child{font-size:15px;color:#ffd36b;background:linear-gradient(90deg,#ffd36b12,transparent);border-radius:9px}
 @keyframes scoreIn{to{opacity:1;transform:translateY(0)}}
 @media(max-width:700px){.game-tools{justify-content:center}.host-controls{width:100%;justify-content:center}.volume-control{width:100%;justify-content:center}}
+
+.profile-dashboard{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin:0 0 18px}
+.profile-card{display:flex;align-items:center;gap:14px;min-width:0}
+.profile-avatar{width:54px;height:54px;flex:none;border-radius:17px;display:grid;place-items:center;font-size:28px;background:linear-gradient(135deg,#9b5cff,#3bdbff);box-shadow:0 0 25px #8655ff55}
+.profile-main{min-width:0;flex:1}
+.profile-main>b{display:block;font-size:17px;margin:6px 0 2px}
+.profile-main>span{display:block;color:var(--cyan);font:10px Orbitron}
+.profile-main>small{font-size:10px;color:var(--muted)}
+.xp-track{height:7px;background:#ffffff12;border-radius:9px;margin:8px 0 5px;overflow:hidden}
+.xp-track i{display:block;width:0;height:100%;background:linear-gradient(90deg,#9b6cff,#4deaff);border-radius:9px;transition:width .5s}
+.profile-stats{display:grid;grid-template-columns:auto auto;align-content:center;gap:3px 8px;text-align:center}
+.profile-stats b{font:700 19px Orbitron;color:#ffd36b}
+.profile-stats small{font-size:9px;color:var(--muted)}
+.leaderboard-panel h2{font-size:17px;margin:6px 0 10px}
+.global-rank-row{display:flex;align-items:center;gap:9px;padding:7px 8px;border-bottom:1px solid #ffffff10;font-size:11px}
+.global-rank-row:first-child{color:#ffd36b;background:#ffd36b0b;border-radius:8px}
+.global-rank-row .rank-num{width:20px;font:700 11px Orbitron;color:var(--cyan)}
+.global-rank-row .rank-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.global-rank-row .rank-level{color:#b7a8e7;font:9px Orbitron}
+.global-rank-row .rank-xp{color:#79f5c5;font:10px Orbitron}
+@media(max-width:700px){.profile-dashboard{grid-template-columns:1fr}.profile-card{flex-wrap:wrap}.profile-stats{margin-left:auto}}
