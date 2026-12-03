@@ -1,0 +1,117 @@
+const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
+const multer = require('multer');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: '*' } });
+const PORT = process.env.PORT || 3000;
+const MAX_PLAYERS = 10;
+const UPLOAD_DIR = path.join(__dirname, 'uploads');
+const DATA_FILE = path.join(UPLOAD_DIR, 'tracks.json');
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+if (!fs.existsSync(DATA_FILE)) fs.writeFileSync(DATA_FILE, '[]');
+app.use(express.static(path.join(__dirname, 'public')));
+app.use('/uploads', express.static(UPLOAD_DIR));
+app.use(express.json());
+
+const storage = multer.diskStorage({
+  destination: (_, __, cb) => cb(null, UPLOAD_DIR),
+  filename: (_, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${path.extname(file.originalname).toLowerCase()}`)
+});
+const upload = multer({ storage, limits: { fileSize: 20 * 1024 * 1024 }, fileFilter: (_, file, cb) => {
+  if (/^audio\/(mpeg|mp3|wav|ogg|mp4|aac|x-m4a|webm)/i.test(file.mimetype) || /\.(mp3|wav|ogg|m4a|aac|webm)$/i.test(file.originalname)) cb(null, true);
+  else cb(new Error('只接受 MP3、WAV、OGG、M4A、AAC 或 WEBM 音频文件'));
+}});
+
+const readTracks = () => JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+const writeTracks = tracks => fs.writeFileSync(DATA_FILE, JSON.stringify(tracks, null, 2));
+app.get('/api/tracks', (_, res) => res.json(readTracks().map(({id,title,artist,language}) => ({id,title,artist,language}))));
+app.post('/api/tracks', upload.single('audio'), (req, res) => {
+  if (!req.file) return res.status(400).json({error:'请选择音频文件'});
+  const title = String(req.body.title || '').trim();
+  if (!title) { fs.unlinkSync(req.file.path); return res.status(400).json({error:'请填写歌曲名称'}); }
+  const track = { id: crypto.randomUUID(), title, artist: String(req.body.artist || '未知歌手').trim(), language: String(req.body.language || '其他'), url: `/uploads/${req.file.filename}` };
+  const tracks = readTracks(); tracks.push(track); writeTracks(tracks); res.json({ok:true, track:{id:track.id,title:track.title,artist:track.artist,language:track.language}});
+});
+app.delete('/api/tracks/:id', (req,res) => {
+  const tracks=readTracks(); const t=tracks.find(x=>x.id===req.params.id); if(!t) return res.status(404).json({error:'找不到歌曲'});
+  const filename=path.basename(t.url); const full=path.join(UPLOAD_DIR,filename); if(fs.existsSync(full)) fs.unlinkSync(full);
+  writeTracks(tracks.filter(x=>x.id!==t.id)); res.json({ok:true});
+});
+
+const rooms = new Map();
+const cleanName = s => String(s || '').trim().slice(0,18) || '玩家';
+const code = () => Math.random().toString(36).slice(2,6).toUpperCase();
+function publicRoom(room) {
+  return { code:room.code, hostId:room.hostId, status:room.status, mode:room.mode, rounds:room.rounds, round:room.round, players:[...room.players.values()].map(p=>({id:p.id,name:p.name,score:p.score,ready:p.ready,online:p.online})), current: room.current ? {startedAt:room.current.startedAt, duration:room.current.duration, choices:room.current.choices, buzzer:room.current.buzzer, answered:room.current.answered} : null };
+}
+function emitRoom(room) { io.to(room.code).emit('room:update', publicRoom(room)); }
+function sendError(socket, message) { socket.emit('notice', {message}); }
+function pickNext(room) {
+  const tracks=readTracks(); if(!tracks.length) return null;
+  const used=new Set(room.used); const pool=tracks.filter(t=>!used.has(t.id));
+  const t=(pool.length?pool:tracks)[Math.floor(Math.random()*(pool.length?pool:tracks).length)]; room.used.push(t.id); return t;
+}
+function startRound(room) {
+  const track=pickNext(room); if(!track) { io.to(room.code).emit('game:error',{message:'歌曲库为空，请房主先上传歌曲。'}); return; }
+  room.round++; const choices=[track.title];
+  const all=readTracks().filter(t=>t.id!==track.id);
+  while(choices.length<4 && all.length) { const i=Math.floor(Math.random()*all.length); const [t]=all.splice(i,1); if(!choices.includes(t.title)) choices.push(t.title); }
+  while(choices.length<4) choices.push(`选项 ${choices.length+1}`);
+  choices.sort(()=>Math.random()-.5);
+  const duration=room.mode==='classic'?18:room.mode==='choice'?15:room.mode==='buzzer'?20:12;
+  room.current={track,choices,startedAt:Date.now()+1800,duration,buzzer:null,answered:[],revealed:false};
+  io.to(room.code).emit('round:start',{round:room.round,mode:room.mode,startedAt:room.current.startedAt,duration, audioUrl:track.url, choices:room.mode==='choice'?choices:[], total:room.rounds});
+  emitRoom(room);
+  clearTimeout(room.roundTimer); room.roundTimer=setTimeout(()=>endRound(room),duration*1000+1800);
+}
+function endRound(room) {
+  if(!room.current || room.current.revealed) return;
+  room.current.revealed=true;
+  io.to(room.code).emit('round:reveal',{title:room.current.track.title,artist:room.current.track.artist,language:room.current.track.language,players:[...room.players.values()].map(p=>({name:p.name,score:p.score}))});
+  emitRoom(room);
+  clearTimeout(room.nextTimer);
+  room.nextTimer=setTimeout(()=>{
+    if(room.round>=room.rounds) { room.status='finished'; io.to(room.code).emit('game:finished',{players:[...room.players.values()].map(p=>({name:p.name,score:p.score})).sort((a,b)=>b.score-a.score)}); emitRoom(room); }
+    else startRound(room);
+  },5000);
+}
+function normalize(s) { return String(s||'').toLowerCase().normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu,''); }
+
+io.on('connection', socket => {
+  socket.on('room:create', ({name,mode='classic',rounds=10}={}) => {
+    let c; do { c=code(); } while(rooms.has(c));
+    const room={code:c,hostId:socket.id,players:new Map(),mode:['classic','buzzer','choice','mix'].includes(mode)?mode:'classic',rounds:Math.min(20,Math.max(5,Number(rounds)||10)),round:0,status:'lobby',used:[],current:null};
+    room.players.set(socket.id,{id:socket.id,name:cleanName(name),score:0,ready:true,online:true}); rooms.set(c,room); socket.join(c); socket.emit('room:joined',{code:c,host:true}); emitRoom(room);
+  });
+  socket.on('room:join',({code:c,name}={})=>{
+    const room=rooms.get(String(c||'').toUpperCase()); if(!room) return sendError(socket,'找不到这个房间，请检查邀请码。');
+    if(room.status!=='lobby') return sendError(socket,'游戏已经开始，暂时不能加入。');
+    if(room.players.size>=MAX_PLAYERS) return sendError(socket,'房间已满，最多10位玩家。');
+    room.players.set(socket.id,{id:socket.id,name:cleanName(name),score:0,ready:false,online:true}); socket.join(room.code); socket.emit('room:joined',{code:room.code,host:false}); emitRoom(room);
+  });
+  socket.on('player:ready',()=>{const room=[...rooms.values()].find(r=>r.players.has(socket.id)); if(!room)return; room.players.get(socket.id).ready=true; emitRoom(room);});
+  socket.on('game:start',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id); if(!room)return; if(room.status!=='lobby')return; if(!readTracks().length)return sendError(socket,'请先上传至少一首歌曲。'); room.status='playing'; room.round=0; room.used=[]; room.players.forEach(p=>p.score=0); emitRoom(room); startRound(room);});
+  socket.on('answer:submit',({answer}={})=>{
+    const room=[...rooms.values()].find(r=>r.players.has(socket.id)); if(!room||room.status!=='playing'||!room.current||room.current.revealed)return;
+    const player=room.players.get(socket.id); if(room.mode==='buzzer' && room.current.buzzer!==socket.id) return sendError(socket,'先抢答成功才能提交答案。'); if(room.current.answered.includes(socket.id))return;
+    room.current.answered.push(socket.id);
+    const correct=normalize(answer)===normalize(room.current.track.title);
+    if(correct){const elapsed=Math.max(0,(Date.now()-room.current.startedAt)/1000); const points=Math.max(30,Math.round(120-elapsed*4)); player.score+=points; io.to(room.code).emit('answer:result',{playerId:socket.id,name:player.name,correct:true,points,score:player.score}); if(room.mode==='buzzer'||room.mode==='mix') endRound(room);}
+    else socket.emit('answer:result',{playerId:socket.id,correct:false,points:0,score:player.score});
+    emitRoom(room);
+  });
+  socket.on('answer:buzz',()=>{const room=[...rooms.values()].find(r=>r.players.has(socket.id)); if(!room||!room.current||room.current.revealed||room.current.buzzer)return; room.current.buzzer=socket.id; io.to(room.code).emit('answer:buzzed',{playerId:socket.id,name:room.players.get(socket.id).name});});
+  socket.on('game:next',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id); if(!room||room.status!=='playing'||!room.current?.revealed)return; clearTimeout(room.nextTimer); if(room.round>=room.rounds){room.status='finished';io.to(room.code).emit('game:finished',{players:[...room.players.values()].map(p=>({name:p.name,score:p.score})).sort((a,b)=>b.score-a.score)});emitRoom(room);}else startRound(room);});
+  socket.on('game:restart',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room)return;clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);room.status='lobby';room.round=0;room.current=null;room.used=[];room.players.forEach(p=>p.score=0);emitRoom(room);});
+  socket.on('disconnect',()=>{for(const [c,room] of rooms){if(room.players.has(socket.id)){room.players.delete(socket.id);if(room.hostId===socket.id){const next=room.players.values().next().value;if(next){room.hostId=next.id;io.to(c).emit('notice',{message:'房主已离开，房主权限已转交。'});}else{clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);rooms.delete(c);continue;}}emitRoom(room);}}});
+});
+
+app.get('/health',(_,res)=>res.json({ok:true,rooms:rooms.size}));
+server.listen(PORT,()=>console.log(`Guess The Song running on http://localhost:${PORT}`));
