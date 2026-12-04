@@ -37,3 +37,12 @@
 .global-rank-row .rank-level{color:#b7a8e7;font:9px Orbitron}
 .global-rank-row .rank-xp{color:#79f5c5;font:10px Orbitron}
 @media(max-width:700px){.profile-dashboard{grid-template-columns:1fr}.profile-card{flex-wrap:wrap}.profile-stats{margin-left:auto}}
+
+
+/* Portable song-library backup and restore */
+.backup-tools{margin:18px 0;padding:16px;border:1px solid #4deaff35;border-radius:13px;background:#4deaff08}
+.backup-tools h3{font-size:15px;margin:8px 0}
+.backup-tools .muted{line-height:1.7}
+.backup-tools input{margin:8px 0}
+.backup-tools .btn{margin-top:8px}
+.backup-tools .feedback{white-space:pre-line}
