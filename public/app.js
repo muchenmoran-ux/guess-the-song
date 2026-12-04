@@ -17,7 +17,7 @@ socket.on('clock:pong',({clientSentAt,serverTime})=>{
  const receivedAt=Date.now();clockSamples.push({rtt:receivedAt-clientSentAt,offset:serverTime-(clientSentAt+receivedAt)/2});
  if(clockSamples.length>=5){const best=clockSamples.reduce((a,b)=>b.rtt<a.rtt?b:a);serverClockOffset=best.offset;}
 });
-$('createBtn').onclick=()=>{localStorage.setItem('guessSongPlayerName',$('hostName').value);socket.emit('room:create',{name:$('hostName').value,mode:$('hostMode').value,rounds:Number($('roundCount').value),clipDuration:Number($('clipDuration').value),playerId})};
+$('createBtn').onclick=()=>{localStorage.setItem('guessSongPlayerName',$('hostName').value);socket.emit('room:create',{name:$('hostName').value,mode:$('hostMode').value,category:$('hostCategory').value,rounds:Number($('roundCount').value),clipDuration:Number($('clipDuration').value),playerId})};
 $('joinBtn').onclick=()=>{localStorage.setItem('guessSongPlayerName',$('joinName').value);socket.emit('room:join',{name:$('joinName').value,code:$('roomCode').value.trim().toUpperCase(),playerId})};
 $('roomCode').addEventListener('input',e=>e.target.value=e.target.value.toUpperCase());
 socket.on('room:joined',d=>{roomCode=d.code;isHost=d.host;localStorage.setItem('guessSongRoomCode',roomCode);localStorage.setItem('guessSongPlayerName',$('hostName').value||$('joinName').value||'音乐玩家');screen('room');$('roomCodeLabel').textContent=roomCode;$('startBtn').classList.toggle('hidden',!isHost);$('readyBtn').classList.toggle('hidden',isHost);if(d.rejoined){$('readyBtn').disabled=false;$('readyBtn').textContent='我准备好了 ✓';toast('已恢复房间连接！')}else toast(isHost?'房间创建成功！':'成功加入房间！')});
@@ -61,14 +61,14 @@ socket.on('game:finished',d=>{localStorage.removeItem('guessSongRoomCode');local
 $('openUpload').onclick=()=>{$('uploadModal').classList.remove('hidden');loadTracks()};$('closeUpload').onclick=()=>$('uploadModal').classList.add('hidden');$('uploadModal').onclick=e=>{if(e.target.id==='uploadModal')$('uploadModal').classList.add('hidden')};
 $('uploadForm').onsubmit=async e=>{
  e.preventDefault();
- const form=e.target,files=[...form.elements.audio.files],language=form.elements.language.value;
+ const form=e.target,files=[...form.elements.audio.files],language=form.elements.language.value,category=form.elements.category.value;
  if(!files.length){$('uploadMessage').textContent='请先选择音频文件';return}
  const button=form.querySelector('button[type="submit"]');button.disabled=true;
  let success=0,failed=[];
  for(let i=0;i<files.length;i++){
   const file=files[i];
   const title=file.name.replace(/\.[^.]+$/,'').replace(/^\s*\d+[.、_ -]\s*/,'').trim()||file.name;
-  const fd=new FormData();fd.append('title',title);fd.append('artist','未知歌手');fd.append('language',language);fd.append('audio',file);
+  const fd=new FormData();fd.append('title',title);fd.append('artist','未知歌手');fd.append('language',language);fd.append('category',category);fd.append('audio',file);
   $('uploadMessage').textContent=`正在上传 ${i+1}/${files.length}：${title}`;
   try{const r=await fetch('/api/tracks',{method:'POST',body:fd});const d=await r.json();if(!r.ok)throw Error(d.error||'上传失败');success++;}
   catch(err){failed.push(file.name+'：'+err.message);}
@@ -76,4 +76,4 @@ $('uploadForm').onsubmit=async e=>{
  $('uploadMessage').textContent=`完成！成功 ${success} 首，失败 ${failed.length} 首。`+(failed.length?'\n'+failed.join('\n'):'');
  form.reset();button.disabled=false;loadTracks();
 };
-async function loadTracks(){try{const r=await fetch('/api/tracks');const tracks=await r.json();$('trackList').innerHTML=tracks.length?tracks.map(t=>`<div class="track"><span>♫ ${escapeHtml(t.title)} — ${escapeHtml(t.artist)} <small>(${escapeHtml(t.language)})</small></span><button data-id="${t.id}">删除</button></div>`).join(''):'<p class="muted">歌库还没有歌曲，上传你的第一首吧。</p>';$('trackList').querySelectorAll('button').forEach(b=>b.onclick=async()=>{if(confirm('确定删除这首歌？')){await fetch('/api/tracks/'+b.dataset.id,{method:'DELETE'});loadTracks()}})}catch{}};
+async function loadTracks(){try{const r=await fetch('/api/tracks');const tracks=await r.json();$('trackList').innerHTML=tracks.length?tracks.map(t=>`<div class="track"><span>♫ ${escapeHtml(t.title)} — ${escapeHtml(t.artist)} <small>(${escapeHtml(t.language)} · ${escapeHtml(t.category||'未分类')})</small></span><button data-id="${t.id}">删除</button></div>`).join(''):'<p class="muted">歌库还没有歌曲，上传你的第一首吧。</p>';$('trackList').querySelectorAll('button').forEach(b=>b.onclick=async()=>{if(confirm('确定删除这首歌？')){await fetch('/api/tracks/'+b.dataset.id,{method:'DELETE'});loadTracks()}})}catch{}};
