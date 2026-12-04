@@ -188,7 +188,7 @@ function startRound(room) {
   while(choices.length<4 && all.length) { const i=Math.floor(Math.random()*all.length); const [t]=all.splice(i,1); if(!choices.includes(t.title)) choices.push(t.title); }
   while(choices.length<4) choices.push(`选项 ${choices.length+1}`);
   choices.sort(()=>Math.random()-.5);
-  const duration=room.mode==='classic'?18:room.mode==='choice'?15:room.mode==='buzzer'?20:12;
+  const duration=room.answerDuration||30;
   room.current={track,choices,startedAt:null,duration,buzzer:null,answered:[],revealed:false,readyPlayers:new Set(),preparing:true};
   io.to(room.code).emit('round:prepare',{round:room.round,mode:room.mode,audioUrl:track.url,choices:room.mode==='choice'?choices:[],total:room.rounds,clipDuration:room.clipDuration||10});
   emitRoom(room);
@@ -228,9 +228,9 @@ io.on('connection', socket => {
   socket.on('clock:ping', ({clientSentAt}={}) => {
     socket.emit('clock:pong',{clientSentAt,serverTime:Date.now()});
   });
-  socket.on('room:create', ({name,mode='classic',category='全部',rounds=10,clipDuration=10,playerId}={}) => {
+  socket.on('room:create', ({name,mode='classic',category='全部',rounds=10,clipDuration=10,answerDuration=30,playerId}={}) => {
     let c; do { c=code(); } while(rooms.has(c));
-    const room={code:c,hostId:socket.id,players:new Map(),mode:['classic','buzzer','choice','mix'].includes(mode)?mode:'classic',category:['全部','华语','欧美','K-pop','J-pop','游戏动漫','其他'].includes(category)?category:'全部',rounds:Math.min(20,Math.max(5,Number(rounds)||10)),clipDuration:Math.min(20,Math.max(5,Number(clipDuration)||10)),round:0,status:'lobby',used:[],current:null};
+    const room={code:c,hostId:socket.id,players:new Map(),mode:['classic','buzzer','choice','mix'].includes(mode)?mode:'classic',category:['全部','华语','欧美','K-pop','J-pop','游戏动漫','其他'].includes(category)?category:'全部',rounds:Math.min(20,Math.max(5,Number(rounds)||10)),clipDuration:Math.min(20,Math.max(5,Number(clipDuration)||10)),answerDuration:[15,20,30,45,60].includes(Number(answerDuration))?Number(answerDuration):30,round:0,status:'lobby',used:[],current:null};
     const playerProfile=getOrCreatePlayer(readPlayers(),playerId,name);if(!playerProfile)return sendError(socket,'玩家资料编号无效，请刷新网页重试。');room.players.set(socket.id,{id:socket.id,playerKey:playerProfile.id,name:cleanName(name),score:0,combo:0,bestCombo:0,ready:true,online:true}); rooms.set(c,room); socket.join(c); socket.emit('room:joined',{code:c,host:true}); emitRoom(room);
   });
   socket.on('room:join',({code:c,name,playerId}={})=>{
