@@ -230,7 +230,7 @@ io.on('connection', socket => {
   });
   socket.on('room:create', ({name,mode='classic',category='全部',rounds=10,clipDuration=10,answerDuration=30,playerId}={}) => {
     let c; do { c=code(); } while(rooms.has(c));
-    const room={code:c,hostId:socket.id,players:new Map(),mode:['classic','buzzer','choice','mix'].includes(mode)?mode:'classic',category:['全部','华语','欧美','K-pop','J-pop','游戏动漫','其他'].includes(category)?category:'全部',rounds:Math.min(20,Math.max(5,Number(rounds)||10)),clipDuration:Math.min(20,Math.max(5,Number(clipDuration)||10)),answerDuration:[15,20,30,45,60].includes(Number(answerDuration))?Number(answerDuration):30,round:0,status:'lobby',used:[],current:null};
+    const room={code:c,hostId:socket.id,players:new Map(),mode:['classic','buzzer','choice','mix','artist'].includes(mode)?mode:'classic',category:['全部','华语','欧美','K-pop','J-pop','游戏动漫','其他'].includes(category)?category:'全部',rounds:Math.min(20,Math.max(5,Number(rounds)||10)),clipDuration:Math.min(20,Math.max(5,Number(clipDuration)||10)),answerDuration:[15,20,30,45,60].includes(Number(answerDuration))?Number(answerDuration):30,round:0,status:'lobby',used:[],current:null};
     const playerProfile=getOrCreatePlayer(readPlayers(),playerId,name);if(!playerProfile)return sendError(socket,'玩家资料编号无效，请刷新网页重试。');room.players.set(socket.id,{id:socket.id,playerKey:playerProfile.id,name:cleanName(name),score:0,combo:0,bestCombo:0,ready:true,online:true}); rooms.set(c,room); socket.join(c); socket.emit('room:joined',{code:c,host:true}); emitRoom(room);
   });
   socket.on('room:join',({code:c,name,playerId}={})=>{
@@ -252,7 +252,8 @@ io.on('connection', socket => {
     const room=[...rooms.values()].find(r=>r.players.has(socket.id)); if(!room||room.status!=='playing'||!room.current||room.current.revealed)return;
     const player=room.players.get(socket.id); if(room.mode==='buzzer' && room.current.buzzer!==socket.id) return sendError(socket,'先抢答成功才能提交答案。'); if(room.current.answered.includes(socket.id))return;
     room.current.answered.push(socket.id);
-    const correct=normalize(answer)===normalize(room.current.track.title);
+    const expectedAnswer=room.mode==='artist'?room.current.track.artist:room.current.track.title;
+    const correct=normalize(answer)===normalize(expectedAnswer);
     if(correct){const elapsed=Math.min(room.current.duration,Math.max(0,(Date.now()-room.current.startedAt)/1000));const speedPoints=Math.max(0,Math.round((room.current.duration-elapsed)*2));player.combo=(player.combo||0)+1;player.bestCombo=Math.max(player.bestCombo||0,player.combo);const comboBonus=Math.min(50,Math.max(0,player.combo-1)*10);const points=Math.max(30,Math.round(120-elapsed*4))+speedPoints+comboBonus;player.score+=points;io.to(room.code).emit('answer:result',{playerId:socket.id,name:player.name,correct:true,points,speedPoints,comboBonus,combo:player.combo,score:player.score});if(room.mode==='buzzer'||room.mode==='mix')endRound(room);}
     else {player.combo=0;socket.emit('answer:result',{playerId:socket.id,correct:false,points:0,combo:0,score:player.score});}
     emitRoom(room);
