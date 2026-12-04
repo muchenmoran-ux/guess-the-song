@@ -188,7 +188,55 @@ io.on('connection', socket => {
   socket.on('host:end',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room||room.status!=='playing')return;if(room.current)room.current.revealed=true;finishGame(room);});
   socket.on('game:next',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id); if(!room||room.status!=='playing'||!room.current?.revealed)return; clearTimeout(room.nextTimer); if(room.round>=room.rounds)finishGame(room);else startRound(room);});
   socket.on('game:restart',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room)return;clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);room.status='lobby';room.round=0;room.current=null;room.used=[];room.resultsSaved=false;room.players.forEach(p=>p.score=0);emitRoom(room);});
-  socket.on('disconnect',()=>{for(const [c,room] of rooms){if(room.players.has(socket.id)){room.current?.readyPlayers?.delete(socket.id);room.players.delete(socket.id);if(room.current?.preparing){const onlinePlayers=[...room.players.values()].filter(p=>p.online!==false);if(onlinePlayers.length && onlinePlayers.every(p=>room.current.readyPlayers.has(p.id))) room.beginRound?.();}if(room.hostId===socket.id){const next=room.players.values().next().value;if(next){room.hostId=next.id;io.to(c).emit('notice',{message:'房主已离开，房主权限已转交。'});}else{clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);rooms.delete(c);continue;}}emitRoom(room);}}});
+  socket.on('room:rejoin',({code:c,playerId}={})=>{
+    const room=rooms.get(String(c||'').toUpperCase());
+    if(!room) return sendError(socket,'原房间已不存在，请重新创建或加入。');
+    const entry=[...room.players.entries()].find(([,p])=>p.playerKey===playerId);
+    if(!entry) return sendError(socket,'找不到你的玩家记录，请重新加入房间。');
+    const [oldId,player]=entry;
+    clearTimeout(player.reconnectTimer);
+    room.players.delete(oldId);
+    player.id=socket.id;player.online=true;player.reconnectTimer=null;
+    room.players.set(socket.id,player);
+    if(room.hostId===oldId) room.hostId=socket.id;
+    socket.join(room.code);
+    socket.emit('room:joined',{code:room.code,host:room.hostId===socket.id,rejoined:true});
+    emitRoom(room);
+    if(room.status==='playing' && room.current){
+      if(room.current.revealed){
+        socket.emit('round:reveal',{title:room.current.track.title,artist:room.current.track.artist,language:room.current.track.language,players:[...room.players.values()].map(p=>({name:p.name,score:p.score}))});
+      }else if(room.current.preparing){
+        socket.emit('round:prepare',{round:room.round,mode:room.mode,audioUrl:room.current.track.url,choices:room.mode==='choice'?room.current.choices:[],total:room.rounds,clipDuration:room.clipDuration||10});
+      }else{
+        socket.emit('round:start',{round:room.round,mode:room.mode,startedAt:room.current.startedAt,duration:room.current.duration,audioUrl:room.current.track.url,choices:room.mode==='choice'?room.current.choices:[],total:room.rounds,clipDuration:room.clipDuration||10});
+      }
+    }
+  });
+  socket.on('room:leave',()=>{
+    for(const [c,room] of rooms){
+      if(!room.players.has(socket.id)) continue;
+      const player=room.players.get(socket.id);clearTimeout(player.reconnectTimer);room.players.delete(socket.id);
+      if(room.hostId===socket.id){const next=room.players.values().next().value;if(next){room.hostId=next.id;io.to(c).emit('notice',{message:'房主已离开，房主权限已转交。'});}}
+      if(!room.players.size){clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);rooms.delete(c);}
+      else emitRoom(room);
+    }
+  });
+  socket.on('disconnect',()=>{
+    for(const [c,room] of rooms){
+      const player=room.players.get(socket.id);if(!player) continue;
+      player.online=false;
+      player.reconnectTimer=setTimeout(()=>{
+        if(room.players.get(socket.id)!==player || player.online) return;
+        room.current?.readyPlayers?.delete(socket.id);
+        room.players.delete(socket.id);
+        if(room.current?.preparing){const online=[...room.players.values()].filter(p=>p.online!==false);if(online.length && online.every(p=>room.current.readyPlayers.has(p.id))) room.beginRound?.();}
+        if(room.hostId===socket.id){const next=[...room.players.values()].find(p=>p.online!==false);if(next){room.hostId=next.id;io.to(c).emit('notice',{message:'房主离线超过60秒，房主权限已转交。'});}}
+        if(!room.players.size){clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);rooms.delete(c);}
+        else emitRoom(room);
+      },60000);
+      emitRoom(room);
+    }
+  });
 });
 
 app.get('/health',(_,res)=>res.json({ok:true,rooms:rooms.size}));
