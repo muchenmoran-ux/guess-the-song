@@ -31,3 +31,9 @@ Open http://localhost:3000. For friends on the same Wi-Fi, use the host computer
 - For public deployment, add authentication/moderation, rate limits, upload scanning, storage quotas, and HTTPS. Use only music you own or have permission to stream to players. Do not upload copyrighted commercial recordings without the required rights.
 - Browser autoplay restrictions may require a player to interact with the page before audio can play. Players should tap/click once after joining if prompted.
 - The current buzzer mode grants the answer to the first player to buzz; the player then submits a typed answer.
+
+
+## Reconnection and recovery
+- Players who lose their connection or refresh the page can rejoin the same room automatically for up to 60 seconds, using the browser's saved player ID and room code.
+- Scores and the current round remain in the live server process during this reconnect window. If the server process restarts or the deployment sleeps/recycles the process, in-memory rooms are not persisted and players must create or join a new room.
+- A disconnected player is marked offline during the grace period. The room removes them after 60 seconds; if the host does not return, host privileges are transferred to an online player.
