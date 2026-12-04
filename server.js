@@ -26,6 +26,7 @@ const storage = multer.diskStorage({
   destination: (_, __, cb) => cb(null, UPLOAD_DIR),
   filename: (_, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${path.extname(file.originalname).toLowerCase()}`)
 });
+const restoreUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024 } });
 const upload = multer({ storage, limits: { fileSize: 20 * 1024 * 1024 }, fileFilter: (_, file, cb) => {
   if (/^audio\/(mpeg|mp3|wav|ogg|mp4|aac|x-m4a|webm)/i.test(file.mimetype) || /\.(mp3|wav|ogg|m4a|aac|webm)$/i.test(file.originalname)) cb(null, true);
   else cb(new Error('只接受 MP3、WAV、OGG、M4A、AAC 或 WEBM 音频文件'));
@@ -92,6 +93,78 @@ app.delete('/api/tracks/:id', (req,res) => {
   const tracks=readTracks(); const t=tracks.find(x=>x.id===req.params.id); if(!t) return res.status(404).json({error:'找不到歌曲'});
   const filename=path.basename(t.url); const full=path.join(UPLOAD_DIR,filename); if(fs.existsSync(full)) fs.unlinkSync(full);
   writeTracks(tracks.filter(x=>x.id!==t.id)); res.json({ok:true});
+});
+
+// Export a portable backup containing track metadata and each audio file.
+app.get('/api/backup', (req,res) => {
+  const tracks=readTracks();
+  const date=new Date().toISOString().slice(0,10);
+  res.setHeader('Content-Type','application/json; charset=utf-8');
+  res.setHeader('Content-Disposition',`attachment; filename="guess-the-song-backup-${date}.json"`);
+  res.setHeader('Cache-Control','no-store');
+  res.write('{"formatVersion":1,"app":"Guess The Song","createdAt":'+JSON.stringify(new Date().toISOString())+',"tracks":[');
+  let first=true;
+  for(const track of tracks){
+    const filename=path.basename(String(track.url||''));
+    const full=path.join(UPLOAD_DIR,filename);
+    if(!filename || !fs.existsSync(full)) continue;
+    const ext=path.extname(filename).toLowerCase();
+    if(!['.mp3','.wav','.ogg','.m4a','.aac','.webm'].includes(ext)) continue;
+    const item={id:track.id,title:track.title,artist:track.artist,language:track.language,category:track.category||'其他',audioFileName:filename,audioBase64:fs.readFileSync(full).toString('base64')};
+    if(!first) res.write(',');
+    res.write(JSON.stringify(item));
+    first=false;
+  }
+  res.end(']}');
+});
+
+app.post('/api/restore', (req,res,next) => {
+  restoreUpload.single('backup')(req,res,err => {
+    if(err) return res.status(err.code==='LIMIT_FILE_SIZE'?413:400).json({error:err.code==='LIMIT_FILE_SIZE'?'备份文件不能超过 60 MB。':err.message});
+    next();
+  });
+}, (req,res) => {
+  if(!req.file) return res.status(400).json({error:'请选择备份 JSON 文件。'});
+  let backup;
+  try { backup=JSON.parse(req.file.buffer.toString('utf8')); }
+  catch { return res.status(400).json({error:'备份文件不是有效的 JSON。'}); }
+  if(backup?.formatVersion!==1 || !Array.isArray(backup.tracks) || backup.tracks.length>1000)
+    return res.status(400).json({error:'备份格式不正确，或歌曲数量超过 1000 首。'});
+  const tracks=readTracks();
+  const knownIds=new Set(tracks.map(t=>t.id));
+  const addedFiles=[];
+  let imported=0,skipped=0;
+  try {
+    for(const item of backup.tracks){
+      const ext=path.extname(String(item.audioFileName||'')).toLowerCase();
+      const title=String(item.title||'').trim().slice(0,160);
+      if(!title || !['.mp3','.wav','.ogg','.m4a','.aac','.webm'].includes(ext) || typeof item.audioBase64!=='string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(item.audioBase64)){
+        skipped++; continue;
+      }
+      const id=typeof item.id==='string' && item.id.length<=80 ? item.id : crypto.randomUUID();
+      if(knownIds.has(id)){skipped++;continue;}
+      const audio=Buffer.from(item.audioBase64,'base64');
+      if(!audio.length || audio.length>20*1024*1024){skipped++;continue;}
+      const filename=`${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`;
+      const full=path.join(UPLOAD_DIR,filename);
+      fs.writeFileSync(full,audio);
+      addedFiles.push(full);
+      const allowedCategories=['华语','欧美','K-pop','J-pop','游戏动漫','其他'];
+      tracks.push({
+        id,title,
+        artist:String(item.artist||'未知歌手').trim().slice(0,120)||'未知歌手',
+        language:String(item.language||'其他').trim().slice(0,30)||'其他',
+        category:allowedCategories.includes(item.category)?item.category:'其他',
+        url:`/uploads/${filename}`
+      });
+      knownIds.add(id); imported++;
+    }
+    writeTracks(tracks);
+    res.json({ok:true,imported,skipped,total:tracks.length});
+  } catch(err) {
+    for(const file of addedFiles){try{if(fs.existsSync(file))fs.unlinkSync(file);}catch{}}
+    res.status(500).json({error:'恢复失败，未能完成写入：'+err.message});
+  }
 });
 
 const rooms = new Map();
