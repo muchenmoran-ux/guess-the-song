@@ -89,6 +89,19 @@ app.post('/api/tracks', upload.single('audio'), (req, res) => {
   const track = { id: crypto.randomUUID(), title, artist: String(req.body.artist || '未知歌手').trim(), language: String(req.body.language || '其他'), category, url: `/uploads/${req.file.filename}` };
   const tracks = readTracks(); tracks.push(track); writeTracks(tracks); res.json({ok:true, track:{id:track.id,title:track.title,artist:track.artist,language:track.language,category:track.category}});
 });
+app.patch('/api/tracks/:id', (req,res) => {
+  const tracks=readTracks(); const track=tracks.find(x=>x.id===req.params.id);
+  if(!track) return res.status(404).json({error:'找不到这首歌'});
+  const title=String(req.body.title??track.title).trim().slice(0,160);
+  const artist=String(req.body.artist??track.artist).trim().slice(0,120)||'未知歌手';
+  const language=String(req.body.language??track.language).trim().slice(0,30)||'其他';
+  const allowedCategories=['华语','欧美','K-pop','J-pop','游戏动漫','其他'];
+  const category=allowedCategories.includes(req.body.category)?req.body.category:track.category||'其他';
+  if(!title) return res.status(400).json({error:'歌曲名称不能为空'});
+  Object.assign(track,{title,artist,language,category});
+  writeTracks(tracks);
+  res.json({ok:true,track:{id:track.id,title:track.title,artist:track.artist,language:track.language,category:track.category}});
+});
 app.delete('/api/tracks/:id', (req,res) => {
   const tracks=readTracks(); const t=tracks.find(x=>x.id===req.params.id); if(!t) return res.status(404).json({error:'找不到歌曲'});
   const filename=path.basename(t.url); const full=path.join(UPLOAD_DIR,filename); if(fs.existsSync(full)) fs.unlinkSync(full);
