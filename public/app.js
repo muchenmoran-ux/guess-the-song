@@ -38,7 +38,7 @@ socket.on('clock:pong',({clientSentAt,serverTime})=>{
  const receivedAt=Date.now();clockSamples.push({rtt:receivedAt-clientSentAt,offset:serverTime-(clientSentAt+receivedAt)/2});
  if(clockSamples.length>=5){const best=clockSamples.reduce((a,b)=>b.rtt<a.rtt?b:a);serverClockOffset=best.offset;}
 });
-$('createBtn').onclick=()=>{localStorage.setItem('guessSongPlayerName',$('hostName').value);socket.emit('room:create',{name:$('hostName').value,mode:$('hostMode').value,category:$('hostCategory').value,rounds:Number($('roundCount').value),clipDuration:Number($('clipDuration').value),playerId})};
+$('createBtn').onclick=()=>{localStorage.setItem('guessSongPlayerName',$('hostName').value);socket.emit('room:create',{name:$('hostName').value,mode:$('hostMode').value,category:$('hostCategory').value,rounds:Number($('roundCount').value),clipDuration:Number($('clipDuration').value),answerDuration:Number($('answerDuration').value),playerId})};
 $('joinBtn').onclick=()=>{localStorage.setItem('guessSongPlayerName',$('joinName').value);socket.emit('room:join',{name:$('joinName').value,code:$('roomCode').value.trim().toUpperCase(),playerId})};
 $('roomCode').addEventListener('input',e=>e.target.value=e.target.value.toUpperCase());
 socket.on('room:joined',d=>{roomCode=d.code;isHost=d.host;localStorage.setItem('guessSongRoomCode',roomCode);localStorage.setItem('guessSongPlayerName',$('hostName').value||$('joinName').value||'音乐玩家');screen('room');$('roomCodeLabel').textContent=roomCode;$('startBtn').classList.toggle('hidden',!isHost);$('readyBtn').classList.toggle('hidden',isHost);if(d.rejoined){$('readyBtn').disabled=false;$('readyBtn').textContent='我准备好了 ✓';toast('已恢复房间连接！')}else toast(isHost?'房间创建成功！':'成功加入房间！');playSfx('start');animate('room','screen-enter')});
