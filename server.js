@@ -97,7 +97,7 @@ const rooms = new Map();
 const cleanName = s => String(s || '').trim().slice(0,18) || '玩家';
 const code = () => Math.random().toString(36).slice(2,6).toUpperCase();
 function publicRoom(room) {
-  return { code:room.code, hostId:room.hostId, status:room.status, mode:room.mode, rounds:room.rounds, round:room.round, players:[...room.players.values()].map(p=>({id:p.id,name:p.name,score:p.score,ready:p.ready,online:p.online})), current: room.current ? {startedAt:room.current.startedAt, duration:room.current.duration, choices:room.current.choices, buzzer:room.current.buzzer, answered:room.current.answered} : null };
+  return { code:room.code, hostId:room.hostId, status:room.status, mode:room.mode, rounds:room.rounds, round:room.round, players:[...room.players.values()].map(p=>({id:p.id,name:p.name,score:p.score,combo:p.combo||0,bestCombo:p.bestCombo||0,ready:p.ready,online:p.online})), current: room.current ? {startedAt:room.current.startedAt, duration:room.current.duration, choices:room.current.choices, buzzer:room.current.buzzer, answered:room.current.answered} : null };
 }
 function emitRoom(room) { io.to(room.code).emit('room:update', publicRoom(room)); }
 function sendError(socket, message) { socket.emit('notice', {message}); }
@@ -157,13 +157,13 @@ io.on('connection', socket => {
   socket.on('room:create', ({name,mode='classic',rounds=10,clipDuration=10,playerId}={}) => {
     let c; do { c=code(); } while(rooms.has(c));
     const room={code:c,hostId:socket.id,players:new Map(),mode:['classic','buzzer','choice','mix'].includes(mode)?mode:'classic',rounds:Math.min(20,Math.max(5,Number(rounds)||10)),clipDuration:Math.min(20,Math.max(5,Number(clipDuration)||10)),round:0,status:'lobby',used:[],current:null};
-    const playerProfile=getOrCreatePlayer(readPlayers(),playerId,name);if(!playerProfile)return sendError(socket,'玩家资料编号无效，请刷新网页重试。');room.players.set(socket.id,{id:socket.id,playerKey:playerProfile.id,name:cleanName(name),score:0,ready:true,online:true}); rooms.set(c,room); socket.join(c); socket.emit('room:joined',{code:c,host:true}); emitRoom(room);
+    const playerProfile=getOrCreatePlayer(readPlayers(),playerId,name);if(!playerProfile)return sendError(socket,'玩家资料编号无效，请刷新网页重试。');room.players.set(socket.id,{id:socket.id,playerKey:playerProfile.id,name:cleanName(name),score:0,combo:0,bestCombo:0,ready:true,online:true}); rooms.set(c,room); socket.join(c); socket.emit('room:joined',{code:c,host:true}); emitRoom(room);
   });
   socket.on('room:join',({code:c,name,playerId}={})=>{
     const room=rooms.get(String(c||'').toUpperCase()); if(!room) return sendError(socket,'找不到这个房间，请检查邀请码。');
     if(room.status!=='lobby') return sendError(socket,'游戏已经开始，暂时不能加入。');
     if(room.players.size>=MAX_PLAYERS) return sendError(socket,'房间已满，最多10位玩家。');
-    const playerProfile=getOrCreatePlayer(readPlayers(),playerId,name);if(!playerProfile)return sendError(socket,'玩家资料编号无效，请刷新网页重试。');room.players.set(socket.id,{id:socket.id,playerKey:playerProfile.id,name:cleanName(name),score:0,ready:false,online:true}); socket.join(room.code); socket.emit('room:joined',{code:room.code,host:false}); emitRoom(room);
+    const playerProfile=getOrCreatePlayer(readPlayers(),playerId,name);if(!playerProfile)return sendError(socket,'玩家资料编号无效，请刷新网页重试。');room.players.set(socket.id,{id:socket.id,playerKey:playerProfile.id,name:cleanName(name),score:0,combo:0,bestCombo:0,ready:false,online:true}); socket.join(room.code); socket.emit('room:joined',{code:room.code,host:false}); emitRoom(room);
   });
   socket.on('player:ready',()=>{const room=[...rooms.values()].find(r=>r.players.has(socket.id)); if(!room)return; room.players.get(socket.id).ready=true; emitRoom(room);});
   socket.on('round:ready',()=>{
@@ -173,21 +173,21 @@ io.on('connection', socket => {
     const onlinePlayers=[...room.players.values()].filter(p=>p.online!==false);
     if(onlinePlayers.length && onlinePlayers.every(p=>room.current.readyPlayers.has(p.id))) room.beginRound?.();
   });
-  socket.on('game:start',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id); if(!room)return; if(room.status!=='lobby')return; if(!readTracks().length)return sendError(socket,'请先上传至少一首歌曲。'); room.status='playing'; room.round=0; room.used=[]; room.resultsSaved=false; room.players.forEach(p=>p.score=0); emitRoom(room); startRound(room);});
+  socket.on('game:start',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id); if(!room)return; if(room.status!=='lobby')return; if(!readTracks().length)return sendError(socket,'请先上传至少一首歌曲。'); room.status='playing'; room.round=0; room.used=[]; room.resultsSaved=false; room.players.forEach(p=>{p.score=0;p.combo=0;p.bestCombo=0;}); emitRoom(room); startRound(room);});
   socket.on('answer:submit',({answer}={})=>{
     const room=[...rooms.values()].find(r=>r.players.has(socket.id)); if(!room||room.status!=='playing'||!room.current||room.current.revealed)return;
     const player=room.players.get(socket.id); if(room.mode==='buzzer' && room.current.buzzer!==socket.id) return sendError(socket,'先抢答成功才能提交答案。'); if(room.current.answered.includes(socket.id))return;
     room.current.answered.push(socket.id);
     const correct=normalize(answer)===normalize(room.current.track.title);
-    if(correct){const elapsed=Math.max(0,(Date.now()-room.current.startedAt)/1000); const points=Math.max(30,Math.round(120-elapsed*4)); player.score+=points; io.to(room.code).emit('answer:result',{playerId:socket.id,name:player.name,correct:true,points,score:player.score}); if(room.mode==='buzzer'||room.mode==='mix') endRound(room);}
-    else socket.emit('answer:result',{playerId:socket.id,correct:false,points:0,score:player.score});
+    if(correct){const elapsed=Math.min(room.current.duration,Math.max(0,(Date.now()-room.current.startedAt)/1000));const speedPoints=Math.max(0,Math.round((room.current.duration-elapsed)*2));player.combo=(player.combo||0)+1;player.bestCombo=Math.max(player.bestCombo||0,player.combo);const comboBonus=Math.min(50,Math.max(0,player.combo-1)*10);const points=Math.max(30,Math.round(120-elapsed*4))+speedPoints+comboBonus;player.score+=points;io.to(room.code).emit('answer:result',{playerId:socket.id,name:player.name,correct:true,points,speedPoints,comboBonus,combo:player.combo,score:player.score});if(room.mode==='buzzer'||room.mode==='mix')endRound(room);}
+    else {player.combo=0;socket.emit('answer:result',{playerId:socket.id,correct:false,points:0,combo:0,score:player.score});}
     emitRoom(room);
   });
   socket.on('answer:buzz',()=>{const room=[...rooms.values()].find(r=>r.players.has(socket.id)); if(!room||!room.current||room.current.revealed||room.current.buzzer)return; room.current.buzzer=socket.id; io.to(room.code).emit('answer:buzzed',{playerId:socket.id,name:room.players.get(socket.id).name});});
   socket.on('host:skip',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room||room.status!=='playing'||!room.current||room.current.revealed)return;endRound(room);});
   socket.on('host:end',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room||room.status!=='playing')return;if(room.current)room.current.revealed=true;finishGame(room);});
   socket.on('game:next',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id); if(!room||room.status!=='playing'||!room.current?.revealed)return; clearTimeout(room.nextTimer); if(room.round>=room.rounds)finishGame(room);else startRound(room);});
-  socket.on('game:restart',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room)return;clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);room.status='lobby';room.round=0;room.current=null;room.used=[];room.resultsSaved=false;room.players.forEach(p=>p.score=0);emitRoom(room);});
+  socket.on('game:restart',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room)return;clearTimeout(room.roundTimer);clearTimeout(room.nextTimer);clearTimeout(room.prepareTimer);room.status='lobby';room.round=0;room.current=null;room.used=[];room.resultsSaved=false;room.players.forEach(p=>{p.score=0;p.combo=0;p.bestCombo=0;});emitRoom(room);});
   socket.on('room:rejoin',({code:c,playerId}={})=>{
     const room=rooms.get(String(c||'').toUpperCase());
     if(!room) return sendError(socket,'原房间已不存在，请重新创建或加入。');
