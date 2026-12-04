@@ -102,6 +102,31 @@ app.patch('/api/tracks/:id', (req,res) => {
   writeTracks(tracks);
   res.json({ok:true,track:{id:track.id,title:track.title,artist:track.artist,language:track.language,category:track.category}});
 });
+app.delete('/api/tracks/bulk', (req,res) => {
+  const ids=Array.isArray(req.body?.ids)?[...new Set(req.body.ids.map(id=>String(id)))]:[];
+  if(!ids.length) return res.status(400).json({error:'请先选择要删除的歌曲。'});
+  const tracks=readTracks();
+  const removed=tracks.filter(t=>ids.includes(t.id));
+  if(!removed.length) return res.status(404).json({error:'没有找到选中的歌曲。'});
+  for(const track of removed){
+    const filename=path.basename(String(track.url||''));
+    const full=path.join(UPLOAD_DIR,filename);
+    if(filename && fs.existsSync(full)) fs.unlinkSync(full);
+  }
+  writeTracks(tracks.filter(t=>!ids.includes(t.id)));
+  res.json({ok:true,deleted:removed.length});
+});
+app.delete('/api/tracks', (req,res) => {
+  const tracks=readTracks();
+  if(!tracks.length) return res.json({ok:true,deleted:0});
+  for(const track of tracks){
+    const filename=path.basename(String(track.url||''));
+    const full=path.join(UPLOAD_DIR,filename);
+    if(filename && fs.existsSync(full)) fs.unlinkSync(full);
+  }
+  writeTracks([]);
+  res.json({ok:true,deleted:tracks.length});
+});
 app.delete('/api/tracks/:id', (req,res) => {
   const tracks=readTracks(); const t=tracks.find(x=>x.id===req.params.id); if(!t) return res.status(404).json({error:'找不到歌曲'});
   const filename=path.basename(t.url); const full=path.join(UPLOAD_DIR,filename); if(fs.existsSync(full)) fs.unlinkSync(full);
