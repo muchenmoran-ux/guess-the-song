@@ -82,7 +82,10 @@ async function loadTracks(){try{const r=await fetch('/api/tracks');const tracks=
 $('downloadBackup').onclick=async()=>{
  const button=$('downloadBackup');button.disabled=true;$('backupMessage').textContent='正在整理歌曲和音频，请稍候…';
  try{
-  const response=await fetch('/api/backup');
+  const password=$('backupPassword').value;
+  if(!password)throw new Error('请先输入备份密码。');
+  const response=await fetch('/api/backup',{headers:{'x-backup-password':password}});
+  if(!response.ok){const err=await response.json().catch(()=>({}));throw new Error(err.error||'备份下载失败，请稍后重试。');}
   if(!response.ok)throw new Error('备份下载失败，请稍后重试。');
   const blob=await response.blob();
   const url=URL.createObjectURL(blob),link=document.createElement('a');
@@ -100,7 +103,9 @@ $('restoreBackup').onclick=async()=>{
  const button=$('restoreBackup');button.disabled=true;$('backupMessage').textContent='正在恢复歌曲，请不要关闭页面…';
  try{
   const form=new FormData();form.append('backup',file);
-  const response=await fetch('/api/restore',{method:'POST',body:form});
+  const password=$('backupPassword').value;
+  if(!password)throw new Error('请先输入备份密码。');
+  const response=await fetch('/api/restore',{method:'POST',headers:{'x-backup-password':password},body:form});
   const result=await response.json();
   if(!response.ok)throw new Error(result.error||'恢复失败。');
   $('backupMessage').textContent=`恢复完成：新增 ${result.imported} 首，跳过 ${result.skipped} 首。当前歌库共 ${result.total} 首。`;
