@@ -4,6 +4,9 @@ function screen(name){document.querySelectorAll('.screen').forEach(s=>s.classLis
 let clockSamples=[];
 socket.on('connect',()=>{
  socket.emit('profile:get',{playerId});
+ const savedCode=localStorage.getItem('guessSongRoomCode');
+ const savedName=localStorage.getItem('guessSongPlayerName');
+ if(savedCode) socket.emit('room:rejoin',{code:savedCode,playerId});
  clockSamples=[];
  for(let i=0;i<5;i++) setTimeout(()=>{
   const clientSentAt=Date.now();socket.emit('clock:ping',{clientSentAt});
@@ -13,16 +16,16 @@ socket.on('clock:pong',({clientSentAt,serverTime})=>{
  const receivedAt=Date.now();clockSamples.push({rtt:receivedAt-clientSentAt,offset:serverTime-(clientSentAt+receivedAt)/2});
  if(clockSamples.length>=5){const best=clockSamples.reduce((a,b)=>b.rtt<a.rtt?b:a);serverClockOffset=best.offset;}
 });
-$('createBtn').onclick=()=>socket.emit('room:create',{name:$('hostName').value,mode:$('hostMode').value,rounds:Number($('roundCount').value),clipDuration:Number($('clipDuration').value),playerId});
-$('joinBtn').onclick=()=>socket.emit('room:join',{name:$('joinName').value,code:$('roomCode').value.trim().toUpperCase(),playerId});
+$('createBtn').onclick=()=>{localStorage.setItem('guessSongPlayerName',$('hostName').value);socket.emit('room:create',{name:$('hostName').value,mode:$('hostMode').value,rounds:Number($('roundCount').value),clipDuration:Number($('clipDuration').value),playerId})};
+$('joinBtn').onclick=()=>{localStorage.setItem('guessSongPlayerName',$('joinName').value);socket.emit('room:join',{name:$('joinName').value,code:$('roomCode').value.trim().toUpperCase(),playerId})};
 $('roomCode').addEventListener('input',e=>e.target.value=e.target.value.toUpperCase());
-socket.on('room:joined',d=>{roomCode=d.code;isHost=d.host;screen('room');$('roomCodeLabel').textContent=roomCode;$('startBtn').classList.toggle('hidden',!isHost);$('readyBtn').classList.toggle('hidden',isHost);toast(isHost?'房间创建成功！':'成功加入房间！')});
+socket.on('room:joined',d=>{roomCode=d.code;isHost=d.host;localStorage.setItem('guessSongRoomCode',roomCode);localStorage.setItem('guessSongPlayerName',$('hostName').value||$('joinName').value||'音乐玩家');screen('room');$('roomCodeLabel').textContent=roomCode;$('startBtn').classList.toggle('hidden',!isHost);$('readyBtn').classList.toggle('hidden',isHost);if(d.rejoined){$('readyBtn').disabled=false;$('readyBtn').textContent='我准备好了 ✓';toast('已恢复房间连接！')}else toast(isHost?'房间创建成功！':'成功加入房间！')});
 socket.on('notice',d=>toast(d.message));socket.on('game:error',d=>toast(d.message));
 socket.on('room:update',r=>{latestRoom=r;isHost=socket.id===r.hostId;$('startBtn').classList.toggle('hidden',!isHost);$('readyBtn').classList.toggle('hidden',isHost);currentMode=r.mode;$('playerCount').textContent=`${r.players.length}/10`;$('roomStatus').textContent=r.status==='playing'?'游戏进行中':r.status==='finished'?'已结束':'等待玩家';$('players').innerHTML=r.players.map((p,i)=>`<div class="player"><div class="avatar">${escapeHtml(p.name.slice(0,1))}</div><span class="player-name">${escapeHtml(p.name)} ${p.id===r.hostId?'<small class="host-tag">HOST</small>':''}</span><span class="player-score">${p.score} PTS</span></div>`).join('');$('startBtn').disabled=r.players.length<1;$('startBtn').textContent='开始游戏 ▶';show('hostControls',isHost&&r.status==='playing');if(r.status==='playing'){show('gameIdle',false);show('gameActive',true);show('finished',false)} });
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 $('readyBtn').onclick=()=>{socket.emit('player:ready');$('readyBtn').textContent='已准备 ✓';$('readyBtn').disabled=true};$('startBtn').onclick=()=>socket.emit('game:start');
 $('copyCode').onclick=async()=>{try{await navigator.clipboard.writeText(roomCode);toast('邀请码已复制')}catch{toast('房间邀请码：'+roomCode)}};
-$('leaveBtn').onclick=()=>{location.reload()};
+$('leaveBtn').onclick=()=>{socket.emit('room:leave');localStorage.removeItem('guessSongRoomCode');localStorage.removeItem('guessSongPlayerName');location.reload()};
 socket.on('round:prepare',d=>{
  const audio=$('audio');audio.pause();audio.preload='auto';audio.src=d.audioUrl;audio.load();
  const ready=()=>socket.emit('round:ready');
@@ -53,7 +56,7 @@ socket.on('profile:update',d=>{renderProfile(d.profile);toast('本局获得 '+d.
 socket.on('leaderboard:update',d=>renderLeaderboard(d.players));
 function renderProfile(p){$('profileName').textContent=p.name;$('profileAvatar').textContent=(p.name||'♫').slice(0,1);$('profileLevel').textContent='LV.'+p.level+' · '+(p.level>=10?'音乐传奇':p.level>=5?'资深乐迷':p.level>=3?'进阶玩家':'新手');$('xpBar').style.width=p.progress+'%';$('xpText').textContent=p.xp+' XP · '+(p.nextLevelXp-p.xp)+' XP 升级';$('profileWins').textContent=p.wins;$('profileGames').textContent=p.games}
 function renderLeaderboard(players){$('globalLeaderboard').innerHTML=players.length?players.map(p=>`<div class="global-rank-row"><span class="rank-num">${p.rank}</span><span class="rank-name">${escapeHtml(p.name)}</span><span class="rank-level">LV.${p.level}</span><span class="rank-xp">${p.xp} XP</span></div>`).join(''):'<p class="muted">还没有玩家记录，完成一局后登上榜单！</p>'}
-socket.on('game:finished',d=>{show('hostControls',false);show('gameActive',false);show('finished',true);$('finalScores').innerHTML=d.players.map((p,i)=>`<div class="score-row"><span>${['🥇','🥈','🥉'][i]||`${i+1}.`} ${escapeHtml(p.name)}</span><b>${p.score} PTS</b></div>`).join('');$('finalScores').classList.remove('leaderboard');void $('finalScores').offsetWidth;$('finalScores').classList.add('leaderboard');});$('restartBtn').onclick=()=>socket.emit('game:restart');
+socket.on('game:finished',d=>{localStorage.removeItem('guessSongRoomCode');localStorage.removeItem('guessSongPlayerName');show('hostControls',false);show('gameActive',false);show('finished',true);$('finalScores').innerHTML=d.players.map((p,i)=>`<div class="score-row"><span>${['🥇','🥈','🥉'][i]||`${i+1}.`} ${escapeHtml(p.name)}</span><b>${p.score} PTS</b></div>`).join('');$('finalScores').classList.remove('leaderboard');void $('finalScores').offsetWidth;$('finalScores').classList.add('leaderboard');});$('restartBtn').onclick=()=>socket.emit('game:restart');
 $('openUpload').onclick=()=>{$('uploadModal').classList.remove('hidden');loadTracks()};$('closeUpload').onclick=()=>$('uploadModal').classList.add('hidden');$('uploadModal').onclick=e=>{if(e.target.id==='uploadModal')$('uploadModal').classList.add('hidden')};
 $('uploadForm').onsubmit=async e=>{
  e.preventDefault();
