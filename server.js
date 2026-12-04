@@ -95,20 +95,8 @@ app.delete('/api/tracks/:id', (req,res) => {
   writeTracks(tracks.filter(x=>x.id!==t.id)); res.json({ok:true});
 });
 
-// Protect backup endpoints with a password stored only in Render environment variables.
-function requireBackupPassword(req,res,next) {
-  const expected=process.env.BACKUP_PASSWORD;
-  if(!expected) return res.status(503).json({error:'备份功能尚未启用：请先在 Render 设置 BACKUP_PASSWORD。'});
-  const supplied=String(req.get('x-backup-password')||'');
-  const providedBuffer=Buffer.from(supplied);
-  const expectedBuffer=Buffer.from(expected);
-  if(providedBuffer.length!==expectedBuffer.length || !crypto.timingSafeEqual(providedBuffer,expectedBuffer))
-    return res.status(401).json({error:'备份密码不正确。'});
-  next();
-}
-
 // Export a portable backup containing track metadata and each audio file.
-app.get('/api/backup', requireBackupPassword, (req,res) => {
+app.get('/api/backup', (req,res) => {
   const tracks=readTracks();
   const date=new Date().toISOString().slice(0,10);
   res.setHeader('Content-Type','application/json; charset=utf-8');
@@ -130,7 +118,7 @@ app.get('/api/backup', requireBackupPassword, (req,res) => {
   res.end(']}');
 });
 
-app.post('/api/restore', requireBackupPassword, (req,res,next) => {
+app.post('/api/restore', (req,res,next) => {
   restoreUpload.single('backup')(req,res,err => {
     if(err) return res.status(err.code==='LIMIT_FILE_SIZE'?413:400).json({error:err.code==='LIMIT_FILE_SIZE'?'备份文件不能超过 60 MB。':err.message});
     next();
