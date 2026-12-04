@@ -6,6 +6,7 @@ socket.on('connect',()=>{
  socket.emit('profile:get',{playerId});
  const savedCode=localStorage.getItem('guessSongRoomCode');
  const savedName=localStorage.getItem('guessSongPlayerName');
+ if(savedName){$('hostName').value=savedName;$('joinName').value=savedName;}
  if(savedCode) socket.emit('room:rejoin',{code:savedCode,playerId});
  clockSamples=[];
  for(let i=0;i<5;i++) setTimeout(()=>{
