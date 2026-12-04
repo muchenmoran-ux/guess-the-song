@@ -74,3 +74,19 @@
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
 
 .track .edit-track{background:#4deaff12;border:1px solid #4deaff55;color:#75eaff;border-radius:7px;padding:5px 9px;font-size:11px;cursor:pointer}.track .delete-track{background:none;border:0;color:#ff7caa;cursor:pointer;font-size:11px}
+
+
+/* Song library bulk selection and deletion */
+.track-actions{margin:14px 0 10px;padding:13px;border:1px solid #8063bd66;border-radius:12px;background:#ffffff06}
+.track-select-row{display:flex;align-items:center;justify-content:space-between;gap:10px;color:#cfc5ed;font-size:11px}
+.track-select-row label{display:flex;align-items:center;gap:8px;margin:0;cursor:pointer}
+.track-select-row input{width:16px;height:16px;accent-color:var(--cyan)}
+.track-select-row span{color:var(--cyan);font-size:10px}
+.track-action-buttons{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.track-action-buttons .btn{height:39px;padding:0 9px;font-size:11px}
+.track-actions>p{line-height:1.6;margin:9px 0 0}
+.track .track-select{width:16px;height:16px;flex:none;padding:0;margin:0;accent-color:var(--cyan);cursor:pointer}
+.track .edit-track{flex:none}
+.track .delete-track{flex:none}
+.track-action-buttons .btn:disabled{opacity:.4;cursor:not-allowed;transform:none}
+@media(max-width:420px){.track-action-buttons{grid-template-columns:1fr}.track{gap:7px}.track span{min-width:0;overflow-wrap:anywhere}}
