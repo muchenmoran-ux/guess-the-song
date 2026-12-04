@@ -97,9 +97,40 @@ $('uploadForm').onsubmit=async e=>{
  $('uploadMessage').textContent=`完成！成功 ${success} 首，失败 ${failed.length} 首。`+(failed.length?'\n'+failed.join('\n'):'');
  form.reset();button.disabled=false;loadTracks();
 };
-async function loadTracks(){try{const r=await fetch('/api/tracks');const tracks=await r.json();$('trackList').innerHTML=tracks.length?tracks.map(t=>`<div class="track"><span>♫ ${escapeHtml(t.title)} — ${escapeHtml(t.artist)} <small>(${escapeHtml(t.language)} · ${escapeHtml(t.category||'未分类')})</small></span><button class="edit-track" data-id="${t.id}">编辑</button><button class="delete-track" data-id="${t.id}">删除</button></div>`).join(''):'<p class="muted">歌库还没有歌曲，上传你的第一首吧。</p>';
+async function loadTracks(){try{
+ const r=await fetch('/api/tracks');const tracks=await r.json();
+ $('trackList').innerHTML=tracks.length?tracks.map(t=>`<div class="track"><input class="track-select" type="checkbox" value="${t.id}" aria-label="选择 ${escapeHtml(t.title)}"><span>♫ ${escapeHtml(t.title)} — ${escapeHtml(t.artist)} <small>(${escapeHtml(t.language)} · ${escapeHtml(t.category||'未分类')})</small></span><button class="edit-track" data-id="${t.id}">编辑</button><button class="delete-track" data-id="${t.id}">删除</button></div>`).join(''):'<p class="muted">歌库还没有歌曲，上传你的第一首吧。</p>';
+ const updateSelection=()=>{
+  const boxes=[...$('trackList').querySelectorAll('.track-select')];
+  const selected=boxes.filter(x=>x.checked).length;
+  $('selectedTrackCount').textContent=`已选 ${selected} 首`;
+  $('deleteSelectedTracks').disabled=selected===0;
+  $('selectAllTracks').checked=boxes.length>0&&selected===boxes.length;
+  $('selectAllTracks').indeterminate=selected>0&&selected<boxes.length;
+ };
+ $('trackList').querySelectorAll('.track-select').forEach(box=>box.onchange=updateSelection);
+ $('selectAllTracks').onchange=()=>{$('trackList').querySelectorAll('.track-select').forEach(box=>box.checked=$('selectAllTracks').checked);updateSelection()};
+ updateSelection();
+ $('deleteSelectedTracks').onclick=async()=>{
+  const ids=[...$('trackList').querySelectorAll('.track-select:checked')].map(box=>box.value);
+  if(!ids.length)return;
+  if(!confirm(`确定删除选中的 ${ids.length} 首歌曲？对应音频也会一起删除。`))return;
+  const button=$('deleteSelectedTracks');button.disabled=true;
+  try{const response=await fetch('/api/tracks/bulk',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids})});const result=await response.json();if(!response.ok)throw new Error(result.error||'批量删除失败');toast(`已删除 ${result.deleted} 首歌曲`);loadTracks()}
+  catch(err){toast(err.message);button.disabled=false}
+ };
+ $('clearAllTracks').onclick=async()=>{
+  if(!tracks.length){toast('歌单已经是空的');return}
+  if(!confirm(`确定清空整个歌单吗？这会永久删除全部 ${tracks.length} 首歌曲及对应音频，无法撤销。建议先下载备份。`))return;
+  const button=$('clearAllTracks');button.disabled=true;
+  try{const response=await fetch('/api/tracks',{method:'DELETE'});const result=await response.json();if(!response.ok)throw new Error(result.error||'清空失败');$('selectAllTracks').checked=false;toast(`歌单已清空，共删除 ${result.deleted} 首`);loadTracks()}
+  catch(err){toast(err.message)}
+  finally{button.disabled=false}
+ };
  $('trackList').querySelectorAll('.edit-track').forEach(b=>b.onclick=async()=>{const track=tracks.find(t=>t.id===b.dataset.id);if(!track)return;const title=prompt('歌曲名称',track.title);if(title===null)return;const artist=prompt('歌手名称',track.artist||'未知歌手');if(artist===null)return;const language=prompt('歌曲语言（华语／英文／日文／韩文／其他）',track.language||'其他');if(language===null)return;const category=prompt('歌曲分类（华语／欧美／K-pop／J-pop／游戏动漫／其他）',track.category||'其他');if(category===null)return;try{const response=await fetch('/api/tracks/'+track.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,artist,language,category})});const result=await response.json();if(!response.ok)throw new Error(result.error||'修改失败');toast('歌曲资料已更新');loadTracks()}catch(err){toast(err.message)}});
- $('trackList').querySelectorAll('.delete-track').forEach(b=>b.onclick=async()=>{if(confirm('确定删除这首歌？')){await fetch('/api/tracks/'+b.dataset.id,{method:'DELETE'});loadTracks()}})}catch{}};
+ $('trackList').querySelectorAll('.delete-track').forEach(b=>b.onclick=async()=>{if(confirm('确定删除这首歌？对应音频也会一起删除。')){try{const response=await fetch('/api/tracks/'+b.dataset.id,{method:'DELETE'});const result=await response.json();if(!response.ok)throw new Error(result.error||'删除失败');loadTracks()}catch(err){toast(err.message)}}});
+ }catch{}};
+
 
 
 $('downloadBackup').onclick=async()=>{
