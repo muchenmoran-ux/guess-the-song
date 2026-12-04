@@ -77,3 +77,34 @@ $('uploadForm').onsubmit=async e=>{
  form.reset();button.disabled=false;loadTracks();
 };
 async function loadTracks(){try{const r=await fetch('/api/tracks');const tracks=await r.json();$('trackList').innerHTML=tracks.length?tracks.map(t=>`<div class="track"><span>♫ ${escapeHtml(t.title)} — ${escapeHtml(t.artist)} <small>(${escapeHtml(t.language)} · ${escapeHtml(t.category||'未分类')})</small></span><button data-id="${t.id}">删除</button></div>`).join(''):'<p class="muted">歌库还没有歌曲，上传你的第一首吧。</p>';$('trackList').querySelectorAll('button').forEach(b=>b.onclick=async()=>{if(confirm('确定删除这首歌？')){await fetch('/api/tracks/'+b.dataset.id,{method:'DELETE'});loadTracks()}})}catch{}};
+
+
+$('downloadBackup').onclick=async()=>{
+ const button=$('downloadBackup');button.disabled=true;$('backupMessage').textContent='正在整理歌曲和音频，请稍候…';
+ try{
+  const response=await fetch('/api/backup');
+  if(!response.ok)throw new Error('备份下载失败，请稍后重试。');
+  const blob=await response.blob();
+  const url=URL.createObjectURL(blob),link=document.createElement('a');
+  link.href=url;link.download='guess-the-song-backup-'+new Date().toISOString().slice(0,10)+'.json';
+  document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
+  $('backupMessage').textContent='备份已下载！请把 JSON 文件保存好，建议另外存一份到云端或电脑。';
+ }catch(err){$('backupMessage').textContent=err.message;}
+ finally{button.disabled=false;}
+};
+$('restoreBackup').onclick=async()=>{
+ const file=$('restoreFile').files[0];
+ if(!file){$('backupMessage').textContent='请先选择备份 JSON 文件。';return;}
+ if(file.size>60*1024*1024){$('backupMessage').textContent='备份文件超过 60 MB，暂时无法导入。';return;}
+ if(!confirm('将备份中的歌曲合并到当前歌库。相同歌曲 ID 会自动跳过，不会删除现有歌曲。确定继续吗？'))return;
+ const button=$('restoreBackup');button.disabled=true;$('backupMessage').textContent='正在恢复歌曲，请不要关闭页面…';
+ try{
+  const form=new FormData();form.append('backup',file);
+  const response=await fetch('/api/restore',{method:'POST',body:form});
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error||'恢复失败。');
+  $('backupMessage').textContent=`恢复完成：新增 ${result.imported} 首，跳过 ${result.skipped} 首。当前歌库共 ${result.total} 首。`;
+  $('restoreFile').value='';loadTracks();
+ }catch(err){$('backupMessage').textContent=err.message;}
+ finally{button.disabled=false;}
+};
