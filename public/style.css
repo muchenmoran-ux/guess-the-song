@@ -46,3 +46,29 @@
 .backup-tools input{margin:8px 0}
 .backup-tools .btn{margin-top:8px}
 .backup-tools .feedback{white-space:pre-line}
+
+
+/* Game feel: sound control, motion feedback and celebration */
+.header-actions{display:flex;align-items:center;gap:16px}
+.sfx-toggle{border:1px solid #5d4b8d;background:#ffffff0a;color:#dcd3ff;border-radius:999px;padding:8px 12px;font:600 11px 'Noto Sans SC';cursor:pointer;transition:.2s}
+.sfx-toggle:hover{border-color:var(--cyan);box-shadow:0 0 16px #4deaff25}
+.screen-enter{animation:screenEnter .42s cubic-bezier(.2,.8,.2,1) both}
+@keyframes screenEnter{from{opacity:0;transform:translateY(13px) scale(.99)}to{opacity:1;transform:translateY(0) scale(1)}}
+.timer-pulse{animation:timerPulse .48s ease-out}
+@keyframes timerPulse{0%{transform:scale(.82);box-shadow:0 0 0 #9b6cff00}65%{transform:scale(1.09);box-shadow:0 0 38px #9b6cff99}100%{transform:scale(1);}}
+.feedback-good{animation:goodFlash .55s ease}
+.feedback-bad{animation:badShake .38s ease;color:#ff8eae!important}
+@keyframes goodFlash{0%{transform:scale(.94);text-shadow:0 0 0 #79f5c5}45%{transform:scale(1.08);text-shadow:0 0 18px #79f5c5}100%{transform:scale(1)}}
+@keyframes badShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-5px)}50%{transform:translateX(5px)}75%{transform:translateX(-3px)}}
+.answer-pop{animation:answerPop .32s ease}
+@keyframes answerPop{50%{transform:scale(1.025)}}
+.reveal-pop{animation:revealPop .55s cubic-bezier(.16,1,.3,1)}
+@keyframes revealPop{from{opacity:0;transform:translateY(16px) scale(.94);filter:blur(4px)}to{opacity:1;transform:translateY(0) scale(1);filter:blur(0)}}
+.confetti-layer{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:3}
+.confetti-layer i{position:absolute;top:-14px;width:7px;height:13px;border-radius:2px;background:linear-gradient(180deg,#4deaff,#9b6cff);animation:confettiFall 2.1s ease-in var(--delay) forwards}
+.confetti-layer i:nth-child(3n){background:linear-gradient(180deg,#ffcf75,#ff5ac8)}
+.confetti-layer i:nth-child(3n+1){background:linear-gradient(180deg,#79f5c5,#4deaff)}
+@keyframes confettiFall{to{transform:translate3d(24px,var(--fall),0) rotate(var(--spin));opacity:0}}
+.finished{position:relative;overflow:hidden}
+@media(max-width:700px){.header-actions{gap:8px}.sfx-toggle{font-size:10px;padding:7px 9px}.live{display:none}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
