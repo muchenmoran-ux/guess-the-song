@@ -58,10 +58,10 @@ socket.on('round:prepare',d=>{
   setTimeout(done,6000);
  }
 });
-socket.on('round:start',d=>{playSfx('start');animate('timerRing','timer-pulse');audioStarted=false;show('gameIdle',false);show('gameActive',true);show('finished',false);show('reveal',false);show('nextBtn',false);$('feedback').textContent='';$('roundLabel').textContent=`ROUND ${String(d.round).padStart(2,'0')} / ${d.total}`;$('modeLabel').textContent=d.mode.toUpperCase()+' MODE';$('listenText').textContent='仔细听，猜猜这是什么歌！';$('answerArea').innerHTML='';
+socket.on('round:start',d=>{playSfx('start');animate('timerRing','timer-pulse');audioStarted=false;show('gameIdle',false);show('gameActive',true);show('finished',false);show('reveal',false);show('nextBtn',false);$('feedback').textContent='';$('roundLabel').textContent=`ROUND ${String(d.round).padStart(2,'0')} / ${d.total}`;$('modeLabel').textContent=d.mode.toUpperCase()+' MODE';$('listenText').textContent=d.mode==='artist'?'仔细听，猜猜这位歌手是谁！':'仔细听，猜猜这是什么歌！';$('answerArea').innerHTML='';
  if(d.mode==='choice'){$('answerArea').innerHTML=`<div class="choice-grid">${d.choices.map(c=>`<button class="choice" data-answer="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('')}</div>`;$('answerArea').querySelectorAll('button').forEach(b=>b.onclick=()=>submitAnswer(b.dataset.answer));}
  else if(d.mode==='buzzer'){$('answerArea').innerHTML='<button class="buzz-btn" id="buzzBtn">抢答！<br><small>BUZZ IN</small></button><div id="buzzInput" class="hidden"><form id="answerForm"><input id="answerInput" placeholder="抢到后输入歌名"><button class="btn primary">提交</button></form></div>';$('buzzBtn').onclick=()=>socket.emit('answer:buzz');}
- else $('answerArea').innerHTML='<form id="answerForm"><input id="answerInput" placeholder="输入歌曲名称..." autocomplete="off"><button class="btn primary" type="submit">提交答案</button></form>';
+ else $('answerArea').innerHTML=`<form id="answerForm"><input id="answerInput" placeholder="${d.mode==='artist'?'输入歌手名字...':'输入歌曲名称...'}" autocomplete="off"><button class="btn primary" type="submit">提交答案</button></form>`;
  const form=$('answerForm');if(form)form.onsubmit=e=>{e.preventDefault();submitAnswer($('answerInput').value)};
  const audio=$('audio');const wait=Math.max(0,d.startedAt-(Date.now()+serverClockOffset));
  clearTimeout(clipStopTimer);audio.volume=Number($('volumeControl').value)/100;
@@ -82,14 +82,14 @@ socket.on('game:finished',d=>{playSfx('win');burstConfetti();animate('finished',
 $('openUpload').onclick=()=>{$('uploadModal').classList.remove('hidden');loadTracks()};$('closeUpload').onclick=()=>$('uploadModal').classList.add('hidden');$('uploadModal').onclick=e=>{if(e.target.id==='uploadModal')$('uploadModal').classList.add('hidden')};
 $('uploadForm').onsubmit=async e=>{
  e.preventDefault();
- const form=e.target,files=[...form.elements.audio.files],language=form.elements.language.value,category=form.elements.category.value;
+ const form=e.target,files=[...form.elements.audio.files],language=form.elements.language.value,category=form.elements.category.value,artist=form.elements.artist.value.trim()||'未知歌手';
  if(!files.length){$('uploadMessage').textContent='请先选择音频文件';return}
  const button=form.querySelector('button[type="submit"]');button.disabled=true;
  let success=0,failed=[];
  for(let i=0;i<files.length;i++){
   const file=files[i];
   const title=file.name.replace(/\.[^.]+$/,'').replace(/^\s*\d+[.、_ -]\s*/,'').trim()||file.name;
-  const fd=new FormData();fd.append('title',title);fd.append('artist','未知歌手');fd.append('language',language);fd.append('category',category);fd.append('audio',file);
+  const fd=new FormData();fd.append('title',title);fd.append('artist',artist);fd.append('language',language);fd.append('category',category);fd.append('audio',file);
   $('uploadMessage').textContent=`正在上传 ${i+1}/${files.length}：${title}`;
   try{const r=await fetch('/api/tracks',{method:'POST',body:fd});const d=await r.json();if(!r.ok)throw Error(d.error||'上传失败');success++;}
   catch(err){failed.push(file.name+'：'+err.message);}
