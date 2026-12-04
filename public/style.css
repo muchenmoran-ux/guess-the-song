@@ -72,3 +72,5 @@
 .finished{position:relative;overflow:hidden}
 @media(max-width:700px){.header-actions{gap:8px}.sfx-toggle{font-size:10px;padding:7px 9px}.live{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
+
+.track .edit-track{background:#4deaff12;border:1px solid #4deaff55;color:#75eaff;border-radius:7px;padding:5px 9px;font-size:11px;cursor:pointer}.track .delete-track{background:none;border:0;color:#ff7caa;cursor:pointer;font-size:11px}
