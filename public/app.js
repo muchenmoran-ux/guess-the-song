@@ -88,6 +88,7 @@ socket.on('round:start',d=>{playSfx('start');animate('timerRing','timer-pulse');
  clearTimeout(window.pendingAudioStart);window.pendingAudioStart=setTimeout(playNow,wait);
  clearInterval(roundTimer);const tick=()=>{const now=Date.now()+serverClockOffset;const remain=Math.max(0,Math.ceil((d.startedAt+d.duration*1000-now)/1000));$('timer').textContent=remain;if(remain===0)clearInterval(roundTimer)};tick();roundTimer=setInterval(tick,250);
 });
+$('manualPlayBtn').onclick=()=>{unlockMediaAudio();const audio=$('audio');audio.play().then(()=>{audioStarted=true;show('manualPlayBtn',false);$('feedback').textContent='';}).catch(()=>toast('仍无法播放，请检查手机静音键和媒体音量后重试。'));};
 function submitAnswer(answer){if(!answer.trim())return;socket.emit('answer:submit',{answer});$('feedback').textContent='答案已提交，等待结果…';$('answerArea').querySelectorAll('button,input').forEach(x=>x.disabled=true)}
 $('answerArea').addEventListener('submit',e=>{if(e.target.id==='answerForm'){e.preventDefault();const input=e.target.querySelector('input');if(input)submitAnswer(input.value)}});
 socket.on('answer:buzzed',d=>{playSfx('buzz');animate('answerArea','answer-pop');if(d.playerId===socket.id){show('buzzInput',true);$('feedback').textContent='你抢到了！快输入歌名！';}else $('feedback').textContent=`${d.name} 抢到了答题权！`});
