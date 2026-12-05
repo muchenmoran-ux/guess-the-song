@@ -20,7 +20,26 @@ function burstConfetti(){
  for(let i=0;i<42;i++){const bit=document.createElement('i');bit.style.left=(Math.random()*100)+'%';bit.style.setProperty('--fall',(55+Math.random()*65)+'vh');bit.style.setProperty('--delay',(Math.random()*.7)+'s');bit.style.setProperty('--spin',(Math.random()*720-360)+'deg');layer.appendChild(bit);}
  host.appendChild(layer);setTimeout(()=>layer.remove(),2600);
 }
-updateSfxButton();document.addEventListener('pointerdown',()=>{if(!sfxEnabled)return;try{const Ctx=window.AudioContext||window.webkitAudioContext;if(!Ctx)return;if(!sfxContext)sfxContext=new Ctx();sfxContext.resume();}catch{}},{once:true});$('sfxToggle').onclick=()=>{sfxEnabled=!sfxEnabled;localStorage.setItem('guessSongSfx',sfxEnabled?'on':'off');updateSfxButton();if(sfxEnabled)playSfx('correct');};const show=(id,on=true)=>$(id).classList.toggle('hidden',!on);const toast=msg=>{const t=$('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2600)};
+let mediaUnlocked=false;
+const silentAudioData='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+function unlockMediaAudio(){
+ const audio=$('audio');
+ try{
+  const Ctx=window.AudioContext||window.webkitAudioContext;
+  if(Ctx){if(!sfxContext)sfxContext=new Ctx();if(sfxContext.state==='suspended')sfxContext.resume().catch(()=>{});}
+  if(!mediaUnlocked){
+   const oldMuted=audio.muted,oldVolume=audio.volume;
+   audio.muted=true;audio.src=silentAudioData;audio.load();
+   const p=audio.play();
+   if(p&&typeof p.then==='function')p.then(()=>{
+    audio.pause();audio.removeAttribute('src');audio.load();audio.muted=oldMuted;audio.volume=oldVolume;mediaUnlocked=true;
+   }).catch(()=>{audio.pause();audio.removeAttribute('src');audio.load();audio.muted=oldMuted;audio.volume=oldVolume;});
+  }
+ }catch{}
+}
+document.addEventListener('pointerdown',unlockMediaAudio,{passive:true});
+document.addEventListener('touchend',unlockMediaAudio,{passive:true});
+updateSfxButton();$('sfxToggle').onclick=()=>{unlockMediaAudio();sfxEnabled=!sfxEnabled;localStorage.setItem('guessSongSfx',sfxEnabled?'on':'off');updateSfxButton();if(sfxEnabled)playSfx('correct');};const show=(id,on=true)=>$(id).classList.toggle('hidden',!on);const toast=msg=>{const t=$('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2600)};
 function screen(name){document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));$(name).classList.add('active')}
 let clockSamples=[];
 socket.on('connect',()=>{
@@ -38,14 +57,14 @@ socket.on('clock:pong',({clientSentAt,serverTime})=>{
  const receivedAt=Date.now();clockSamples.push({rtt:receivedAt-clientSentAt,offset:serverTime-(clientSentAt+receivedAt)/2});
  if(clockSamples.length>=5){const best=clockSamples.reduce((a,b)=>b.rtt<a.rtt?b:a);serverClockOffset=best.offset;}
 });
-$('createBtn').onclick=()=>{localStorage.setItem('guessSongPlayerName',$('hostName').value);socket.emit('room:create',{name:$('hostName').value,mode:$('hostMode').value,category:$('hostCategory').value,rounds:Number($('roundCount').value),clipDuration:Number($('clipDuration').value),answerDuration:Number($('answerDuration').value),playerId})};
-$('joinBtn').onclick=()=>{localStorage.setItem('guessSongPlayerName',$('joinName').value);socket.emit('room:join',{name:$('joinName').value,code:$('roomCode').value.trim().toUpperCase(),playerId})};
+$('createBtn').onclick=()=>{unlockMediaAudio();localStorage.setItem('guessSongPlayerName',$('hostName').value);socket.emit('room:create',{name:$('hostName').value,mode:$('hostMode').value,category:$('hostCategory').value,rounds:Number($('roundCount').value),clipDuration:Number($('clipDuration').value),answerDuration:Number($('answerDuration').value),playerId})};
+$('joinBtn').onclick=()=>{unlockMediaAudio();localStorage.setItem('guessSongPlayerName',$('joinName').value);socket.emit('room:join',{name:$('joinName').value,code:$('roomCode').value.trim().toUpperCase(),playerId})};
 $('roomCode').addEventListener('input',e=>e.target.value=e.target.value.toUpperCase());
 socket.on('room:joined',d=>{roomCode=d.code;isHost=d.host;localStorage.setItem('guessSongRoomCode',roomCode);localStorage.setItem('guessSongPlayerName',$('hostName').value||$('joinName').value||'音乐玩家');screen('room');$('roomCodeLabel').textContent=roomCode;$('startBtn').classList.toggle('hidden',!isHost);$('readyBtn').classList.toggle('hidden',isHost);if(d.rejoined){$('readyBtn').disabled=false;$('readyBtn').textContent='我准备好了 ✓';toast('已恢复房间连接！')}else toast(isHost?'房间创建成功！':'成功加入房间！');playSfx('start');animate('room','screen-enter')});
 socket.on('notice',d=>toast(d.message));socket.on('game:error',d=>toast(d.message));
 socket.on('room:update',r=>{latestRoom=r;isHost=socket.id===r.hostId;$('startBtn').classList.toggle('hidden',!isHost);$('readyBtn').classList.toggle('hidden',isHost);currentMode=r.mode;$('playerCount').textContent=`${r.players.length}/10`;$('roomStatus').textContent=r.status==='playing'?'游戏进行中':r.status==='finished'?'已结束':'等待玩家';$('players').innerHTML=r.players.map((p,i)=>`<div class="player"><div class="avatar">${escapeHtml(p.name.slice(0,1))}</div><span class="player-name">${escapeHtml(p.name)} ${p.id===r.hostId?'<small class="host-tag">HOST</small>':''}</span><span class="player-score">${p.score} PTS${p.combo>1?` · 🔥${p.combo}连击`:''}</span></div>`).join('');$('startBtn').disabled=r.players.length<1;$('startBtn').textContent='开始游戏 ▶';show('hostControls',isHost&&r.status==='playing');if(r.status==='playing'){show('gameIdle',false);show('gameActive',true);show('finished',false)} });
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-$('readyBtn').onclick=()=>{socket.emit('player:ready');$('readyBtn').textContent='已准备 ✓';$('readyBtn').disabled=true};$('startBtn').onclick=()=>socket.emit('game:start');
+$('readyBtn').onclick=()=>{unlockMediaAudio();socket.emit('player:ready');$('readyBtn').textContent='已准备 ✓';$('readyBtn').disabled=true};$('startBtn').onclick=()=>{unlockMediaAudio();socket.emit('game:start')};
 $('copyCode').onclick=async()=>{try{await navigator.clipboard.writeText(roomCode);toast('邀请码已复制')}catch{toast('房间邀请码：'+roomCode)}};
 $('leaveBtn').onclick=()=>{socket.emit('room:leave');localStorage.removeItem('guessSongRoomCode');localStorage.removeItem('guessSongPlayerName');location.reload()};
 socket.on('round:prepare',d=>{
@@ -65,7 +84,8 @@ socket.on('round:start',d=>{playSfx('start');animate('timerRing','timer-pulse');
  const form=$('answerForm');if(form)form.onsubmit=e=>{e.preventDefault();submitAnswer($('answerInput').value)};
  const audio=$('audio');const wait=Math.max(0,d.startedAt-(Date.now()+serverClockOffset));
  clearTimeout(clipStopTimer);audio.volume=Number($('volumeControl').value)/100;
- setTimeout(()=>{audio.play().then(()=>{audioStarted=true;if(d.clipDuration>0)clipStopTimer=setTimeout(()=>{if(audioStarted)audio.pause();},d.clipDuration*1000);}).catch(()=>toast('浏览器阻止自动播放，请点击页面后重试播放'));},wait);
+ const playNow=()=>{audio.play().then(()=>{audioStarted=true;show('manualPlayBtn',false);$('feedback').textContent='';if(d.clipDuration>0)clipStopTimer=setTimeout(()=>{if(audioStarted)audio.pause();},d.clipDuration*1000);}).catch(()=>{audioStarted=false;show('manualPlayBtn',true);$('feedback').textContent='iPhone 需要手动开始播放，请点击下方按钮。';});};
+ clearTimeout(window.pendingAudioStart);window.pendingAudioStart=setTimeout(playNow,wait);
  clearInterval(roundTimer);const tick=()=>{const now=Date.now()+serverClockOffset;const remain=Math.max(0,Math.ceil((d.startedAt+d.duration*1000-now)/1000));$('timer').textContent=remain;if(remain===0)clearInterval(roundTimer)};tick();roundTimer=setInterval(tick,250);
 });
 function submitAnswer(answer){if(!answer.trim())return;socket.emit('answer:submit',{answer});$('feedback').textContent='答案已提交，等待结果…';$('answerArea').querySelectorAll('button,input').forEach(x=>x.disabled=true)}
