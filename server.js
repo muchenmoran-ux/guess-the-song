@@ -297,7 +297,7 @@ io.on('connection', socket => {
     const expectedAnswer=room.mode==='artist'?room.current.track.artist:room.current.track.title;
     const correct=normalize(answer)===normalize(expectedAnswer);
     if(correct){const elapsed=Math.min(room.current.duration,Math.max(0,(Date.now()-room.current.startedAt)/1000));const speedPoints=Math.max(0,Math.round((room.current.duration-elapsed)*2));player.combo=(player.combo||0)+1;player.bestCombo=Math.max(player.bestCombo||0,player.combo);const comboBonus=Math.min(50,Math.max(0,player.combo-1)*10);const points=Math.max(30,Math.round(120-elapsed*4))+speedPoints+comboBonus;player.score+=points;io.to(room.code).emit('answer:result',{playerId:socket.id,name:player.name,correct:true,points,speedPoints,comboBonus,combo:player.combo,score:player.score});if(room.mode==='buzzer'||room.mode==='mix'||room.mode==='sing')endRound(room);}
-    else {player.combo=0;socket.emit('answer:result',{playerId:socket.id,correct:false,points:0,combo:0,score:player.score});}
+    else {player.combo=0;socket.emit('answer:result',{playerId:socket.id,correct:false,points:0,combo:0,score:player.score});if(room.mode==='sing'){room.current.buzzer=null;io.to(room.code).emit('sing:allow-buzz');}}
     emitRoom(room);
   });
   socket.on('sing:clip',({dataUrl}={})=>{const room=[...rooms.values()].find(r=>r.players.has(socket.id));if(!room||room.mode!=='sing'||!room.current||room.current.revealed||room.current.singerId!==socket.id||typeof dataUrl!=='string'||!/^data:audio\/(webm|mp4|ogg);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)||dataUrl.length>4_500_000)return sendError(socket,'录音无效或超过大小限制。');room.current.singClip=dataUrl;io.to(room.code).emit('sing:clip',{dataUrl,singerId:socket.id,singerName:room.current.singerName});});
