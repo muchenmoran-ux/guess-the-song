@@ -80,7 +80,7 @@ function finishGame(room) {
   io.to(room.code).emit('game:finished',{players});
   emitRoom(room);
 }
-app.get('/api/tracks', (_, res) => res.json(readTracks().map(t => ({id:t.id,title:t.title,artist:t.artist,language:t.language,category:t.category||'未分类'}))));
+app.get('/api/tracks', (_, res) => res.json(readTracks().map(t => ({id:t.id,title:t.title,artist:t.artist,lyric:t.lyric||'',language:t.language,category:t.category||'未分类'}))));
 app.post('/api/tracks', upload.single('audio'), (req, res) => {
   if (!req.file) return res.status(400).json({error:'请选择音频文件'});
   const title = String(req.body.title || '').trim();
