@@ -42,7 +42,7 @@ document.addEventListener('pointerdown',unlockMediaAudio,{passive:true});
 document.addEventListener('touchend',unlockMediaAudio,{passive:true});
 updateSfxButton();$('sfxToggle').onclick=()=>{unlockMediaAudio();sfxEnabled=!sfxEnabled;localStorage.setItem('guessSongSfx',sfxEnabled?'on':'off');updateSfxButton();if(sfxEnabled)playSfx('correct');};const show=(id,on=true)=>$(id).classList.toggle('hidden',!on);const toast=msg=>{const t=$('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2600)};
 function screen(name){document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));$(name).classList.add('active')}
-let clockSamples=[];let singSingerId=null;let singRecorder=null,singStream=null,singChunks=[];
+let clockSamples=[];let singSingerId=null;let singStream=null;const singPeers=new Map();let singPendingIce=new Map();
 socket.on('connect',()=>{
  socket.emit('profile:get',{playerId});
  const savedCode=localStorage.getItem('guessSongRoomCode');
@@ -67,7 +67,7 @@ socket.on('room:update',r=>{latestRoom=r;isHost=socket.id===r.hostId;$('startBtn
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 $('readyBtn').onclick=()=>{unlockMediaAudio();socket.emit('player:ready');$('readyBtn').textContent='已准备 ✓';$('readyBtn').disabled=true};$('startBtn').onclick=()=>{unlockMediaAudio();socket.emit('game:start')};
 $('copyCode').onclick=async()=>{try{await navigator.clipboard.writeText(roomCode);toast('邀请码已复制')}catch{toast('房间邀请码：'+roomCode)}};
-$('leaveBtn').onclick=()=>{socket.emit('room:leave');localStorage.removeItem('guessSongRoomCode');localStorage.removeItem('guessSongPlayerName');location.reload()};
+$('leaveBtn').onclick=()=>{closeSingPeers();socket.emit('room:leave');localStorage.removeItem('guessSongRoomCode');localStorage.removeItem('guessSongPlayerName');location.reload()};
 socket.on('round:prepare',d=>{
  const audio=$('audio');audio.pause();
  const ready=()=>socket.emit('round:ready');
@@ -85,7 +85,7 @@ socket.on('round:start',d=>{singSingerId=d.singerId||null;playSfx('start');anima
  else if(d.mode==='choice'){$('answerArea').innerHTML=`<div class="choice-grid">${d.choices.map(c=>`<button class="choice" data-answer="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('')}</div>`;$('answerArea').querySelectorAll('button').forEach(b=>b.onclick=()=>submitAnswer(b.dataset.answer));}
  else if(d.mode==='buzzer'){$('answerArea').innerHTML='<button class="buzz-btn" id="buzzBtn">抢答！<br><small>BUZZ IN</small></button><div id="buzzInput" class="hidden"><form id="answerForm"><input id="answerInput" placeholder="抢到后输入歌名"><button class="btn primary">提交</button></form></div>';$('buzzBtn').onclick=()=>socket.emit('answer:buzz');}
  else $('answerArea').innerHTML=`<form id="answerForm"><input id="answerInput" placeholder="${d.mode==='artist'?'输入歌手名字...':'输入歌曲名称...'}" autocomplete="off"><button class="btn primary" type="submit">提交答案</button></form>`;
- if(d.mode==='sing'){show('singPanel',true);$('singLyric').textContent=d.lyric||'房主尚未添加歌词片段。';$('singTurn').textContent=`本轮演唱者：${d.singerName||'玩家'}`;show('recordSingBtn',d.singerId===socket.id);show('stopSingBtn',false);show('singBuzzBtn',false);$('singPlayback').classList.add('hidden');$('answerArea').innerHTML='';$('listenText').textContent='轮到指定玩家用麦克风唱出这段歌词！';}else show('singPanel',false);
+ if(d.mode==='sing'){show('singPanel',true);$('singLyric').textContent=d.lyric||'房主尚未添加歌词片段。';$('singTurn').textContent=`本轮演唱者：${d.singerName||'玩家'}`;show('startLiveSingBtn',d.singerId===socket.id);show('stopLiveSingBtn',false);show('enableLiveAudioBtn',false);show('singBuzzBtn',false);$('singPlayback').classList.add('hidden');$('singLiveAudio').classList.add('hidden');$('answerArea').innerHTML='';$('listenText').textContent='轮到指定玩家用麦克风唱出这段歌词！';}else show('singPanel',false);
  const form=$('answerForm');if(form)form.onsubmit=e=>{e.preventDefault();submitAnswer($('answerInput').value)};
  const audio=$('audio');const wait=Math.max(0,d.startedAt-(Date.now()+serverClockOffset));
  clearTimeout(clipStopTimer);audio.volume=Number($('volumeControl').value)/100;
@@ -94,23 +94,89 @@ socket.on('round:start',d=>{singSingerId=d.singerId||null;playSfx('start');anima
  clearInterval(roundTimer);const tick=()=>{const now=Date.now()+serverClockOffset;const remain=Math.max(0,Math.ceil((d.startedAt+d.duration*1000-now)/1000));$('timer').textContent=remain;if(remain===0)clearInterval(roundTimer)};tick();roundTimer=setInterval(tick,250);
 });
 $('manualPlayBtn').onclick=()=>{unlockMediaAudio();const audio=$('audio');audio.play().then(()=>{audioStarted=true;show('manualPlayBtn',false);$('feedback').textContent='';}).catch(()=>toast('仍无法播放，请检查手机静音键和媒体音量后重试。'));};
-async function startSingRecording(){try{if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw new Error('此浏览器不支持麦克风录音，请使用最新版 Safari 或 Chrome。');singStream=await navigator.mediaDevices.getUserMedia({audio:true});const types=['audio/webm;codecs=opus','audio/mp4','audio/webm'];const mimeType=types.find(t=>MediaRecorder.isTypeSupported(t));singRecorder=new MediaRecorder(singStream,mimeType?{mimeType}:undefined);singChunks=[];singRecorder.ondataavailable=e=>{if(e.data&&e.data.size)singChunks.push(e.data)};singRecorder.onstop=async()=>{try{const blob=new Blob(singChunks,{type:singRecorder.mimeType||'audio/webm'});if(blob.size>3_000_000)throw new Error('录音太大，请缩短演唱时间后重试。');const reader=new FileReader();reader.onload=()=>socket.emit('sing:clip',{dataUrl:reader.result});reader.readAsDataURL(blob);}catch(err){toast(err.message)}if(singStream)singStream.getTracks().forEach(t=>t.stop());singStream=null;};singRecorder.start(250);show('recordSingBtn',false);show('stopSingBtn',true);$('singTurn').textContent='正在录音，请唱出歌词（建议 5–10 秒）';setTimeout(()=>{if(singRecorder&&singRecorder.state==='recording')singRecorder.stop();},10000);}catch(err){if(singStream)singStream.getTracks().forEach(t=>t.stop());singStream=null;toast(err.message||'无法使用麦克风，请检查权限。')}}
-$('recordSingBtn').onclick=startSingRecording;
-$('stopSingBtn').onclick=()=>{if(singRecorder&&singRecorder.state==='recording')singRecorder.stop();show('stopSingBtn',false);$('singTurn').textContent='录音已提交，等待其他玩家抢答…'};
-$('singBuzzBtn').onclick=()=>socket.emit('answer:buzz');
-socket.on('sing:clip',d=>{const player=$('singPlayback');player.src=d.dataUrl;player.classList.remove('hidden');$('singTurn').textContent=`${d.singerName} 已完成演唱！听完后抢答。`;show('singBuzzBtn',d.singerId!==socket.id);if(d.singerId!==socket.id)show('answerForm',true);});
+function closeSingPeers(){
+ singPeers.forEach(pc=>{try{pc.close()}catch{}});
+ singPeers.clear();singPendingIce.clear();
+ const remote=$('singLiveAudio');remote.pause();remote.srcObject=null;
+ if(singStream){singStream.getTracks().forEach(track=>track.stop());singStream=null;}
+ show('stopLiveSingBtn',false);show('startLiveSingBtn',false);show('enableLiveAudioBtn',false);
+}
+function makeSingPeer(peerId){
+ let pc=singPeers.get(peerId);
+ if(pc)return pc;
+ pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]});
+ singPeers.set(peerId,pc);
+ pc.onicecandidate=e=>{if(e.candidate)socket.emit('sing:webrtc-ice',{to:peerId,candidate:e.candidate});};
+ pc.ontrack=e=>{
+  const remote=$('singLiveAudio');
+  if(e.streams&&e.streams[0])remote.srcObject=e.streams[0];
+  remote.classList.remove('hidden');
+  remote.play().catch(()=>{show('enableLiveAudioBtn',true);$('singTurn').textContent='已连接演唱直播，点击「启用实时声音」开始收听。';});
+ };
+ pc.onconnectionstatechange=()=>{
+  if(['failed','disconnected','closed'].includes(pc.connectionState)){
+   if(singPeers.get(peerId)===pc){pc.close();singPeers.delete(peerId);}
+   if(pc.connectionState==='failed')toast('实时音频连接失败，可能需要 TURN 中继或更换网络。');
+  }
+ };
+ return pc;
+}
+async function startLiveSinging(){
+ try{
+  if(!navigator.mediaDevices?.getUserMedia||!window.RTCPeerConnection)throw new Error('当前浏览器不支持实时麦克风，请使用最新版 Safari 或 Chrome。');
+  singStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+  show('startLiveSingBtn',false);show('stopLiveSingBtn',true);
+  $('singTurn').textContent='🎙 麦克风直播已开启，其他玩家正在连接…';
+  socket.emit('sing:live-ready');
+ }catch(err){if(singStream){singStream.getTracks().forEach(t=>t.stop());singStream=null;}toast(err.message||'无法开启麦克风，请检查权限。');}
+}
+$('startLiveSingBtn').onclick=startLiveSinging;
+$('stopLiveSingBtn').onclick=()=>{socket.emit('sing:live-stop');closeSingPeers();$('singTurn').textContent='你已结束现场演唱。';};
+$('enableLiveAudioBtn').onclick=()=>{$('singLiveAudio').play().then(()=>show('enableLiveAudioBtn',false)).catch(()=>toast('请检查手机媒体音量和浏览器声音权限。'));};
+socket.on('sing:live-ready',async d=>{
+ if(d.singerId===socket.id||singSingerId===socket.id)return;
+ $('singTurn').textContent=d.singerName+' 正在现场演唱，连接中…';
+ try{
+  const pc=makeSingPeer(d.singerId);
+  const offer=await pc.createOffer();await pc.setLocalDescription(offer);
+  socket.emit('sing:webrtc-offer',{to:d.singerId,offer:pc.localDescription});
+ }catch(err){toast('无法建立实时音频连接：'+err.message);}
+});
+socket.on('sing:webrtc-offer',async d=>{
+ if(singSingerId!==socket.id||!singStream)return;
+ try{
+  const pc=makeSingPeer(d.from);
+  singStream.getTracks().forEach(track=>pc.addTrack(track,singStream));
+  await pc.setRemoteDescription(d.offer);
+  const answer=await pc.createAnswer();await pc.setLocalDescription(answer);
+  socket.emit('sing:webrtc-answer',{to:d.from,answer:pc.localDescription});
+  const pending=singPendingIce.get(d.from)||[];
+  for(const candidate of pending){try{await pc.addIceCandidate(candidate)}catch{}}
+  singPendingIce.delete(d.from);
+ }catch(err){toast('建立演唱连接失败：'+err.message);}
+});
+socket.on('sing:webrtc-answer',async d=>{
+ const pc=singPeers.get(d.from);if(!pc)return;
+ try{await pc.setRemoteDescription(d.answer);const pending=singPendingIce.get(d.from)||[];for(const candidate of pending){try{await pc.addIceCandidate(candidate)}catch{}}singPendingIce.delete(d.from);}catch(err){toast('接收实时音频失败：'+err.message);}
+});
+socket.on('sing:webrtc-ice',async d=>{
+ const pc=singPeers.get(d.from);
+ if(!pc||!pc.remoteDescription){const pending=singPendingIce.get(d.from)||[];pending.push(d.candidate);singPendingIce.set(d.from,pending);return;}
+ try{await pc.addIceCandidate(d.candidate)}catch{}
+});
+socket.on('sing:live-stop',()=>{closeSingPeers();$('singTurn').textContent='演唱者已结束直播。';});
 function submitAnswer(answer){if(!answer.trim())return;socket.emit('answer:submit',{answer});$('feedback').textContent='答案已提交，等待结果…';$('answerArea').querySelectorAll('button,input').forEach(x=>x.disabled=true)}
 $('answerArea').addEventListener('submit',e=>{if(e.target.id==='answerForm'){e.preventDefault();const input=e.target.querySelector('input');if(input)submitAnswer(input.value)}});
 socket.on('answer:buzzed',d=>{playSfx('buzz');animate('answerArea','answer-pop');if(currentMode==='sing'){show('singBuzzBtn',false);show('answerForm',d.playerId===socket.id);$('feedback').textContent=d.playerId===socket.id?'你抢到了！快输入歌名！':`${d.name} 抢到了答题权！`;return;}if(d.playerId===socket.id){show('buzzInput',true);$('feedback').textContent='你抢到了！快输入歌名！';}else $('feedback').textContent=`${d.name} 抢到了答题权！`});
 socket.on('sing:allow-buzz',()=>{if(currentMode==='sing'){show('singBuzzBtn',singSingerId!==socket.id);show('answerForm',false);$('feedback').textContent='刚才猜错了，其他玩家可以继续抢答！';}});
 socket.on('answer:result',d=>{playSfx(d.correct?'correct':'wrong');animate('feedback',d.correct?'feedback-good':'feedback-bad');$('feedback').textContent=d.correct?`答对了！ +${d.points} 分 🎉${d.speedPoints?`（速度 +${d.speedPoints}）`:''}${d.combo>1?` · 🔥 ${d.combo} 连击 +${d.comboBonus} 分`:''}`:'答错了，连击中断，再接再厉！';});
-socket.on('round:reveal',d=>{playSfx('reveal');animate('reveal','reveal-pop');clearInterval(roundTimer);clearTimeout(clipStopTimer);audioStarted=false;$('audio').pause();show('reveal',true);$('reveal').innerHTML=`<small>正确答案</small><b>${escapeHtml(d.title)}</b><small>${escapeHtml(d.artist)} · ${escapeHtml(d.language)}</small>`;$('listenText').textContent='本轮结束！';$('answerArea').innerHTML='';show('singPanel',false);if(isHost)show('nextBtn',true)});
+socket.on('round:reveal',d=>{closeSingPeers();playSfx('reveal');animate('reveal','reveal-pop');clearInterval(roundTimer);clearTimeout(clipStopTimer);audioStarted=false;$('audio').pause();show('reveal',true);$('reveal').innerHTML=`<small>正确答案</small><b>${escapeHtml(d.title)}</b><small>${escapeHtml(d.artist)} · ${escapeHtml(d.language)}</small>`;$('listenText').textContent='本轮结束！';$('answerArea').innerHTML='';show('singPanel',false);if(isHost)show('nextBtn',true)});
 $('nextBtn').onclick=()=>socket.emit('game:next');$('skipRoundBtn').onclick=()=>{if(confirm('确定跳过当前歌曲？'))socket.emit('host:skip')};$('endGameBtn').onclick=()=>{if(confirm('确定结束本局游戏？'))socket.emit('host:end')};$('volumeControl').oninput=e=>{const value=Number(e.target.value);$('audio').volume=value/100;$('volumeValue').textContent=value+'%'};socket.on('profile:data',d=>{renderProfile(d.profile);renderLeaderboard(d.leaderboard)});
 socket.on('profile:update',d=>{renderProfile(d.profile);toast('本局获得 '+d.xpEarned+' XP！')});
 socket.on('leaderboard:update',d=>renderLeaderboard(d.players));
 function renderProfile(p){$('profileName').textContent=p.name;$('profileAvatar').textContent=(p.name||'♫').slice(0,1);$('profileLevel').textContent='LV.'+p.level+' · '+(p.level>=10?'音乐传奇':p.level>=5?'资深乐迷':p.level>=3?'进阶玩家':'新手');$('xpBar').style.width=p.progress+'%';$('xpText').textContent=p.xp+' XP · '+(p.nextLevelXp-p.xp)+' XP 升级';$('profileWins').textContent=p.wins;$('profileGames').textContent=p.games}
 function renderLeaderboard(players){$('globalLeaderboard').innerHTML=players.length?players.map(p=>`<div class="global-rank-row"><span class="rank-num">${p.rank}</span><span class="rank-name">${escapeHtml(p.name)}</span><span class="rank-level">LV.${p.level}</span><span class="rank-xp">${p.xp} XP</span></div>`).join(''):'<p class="muted">还没有玩家记录，完成一局后登上榜单！</p>'}
-socket.on('game:finished',d=>{playSfx('win');burstConfetti();animate('finished','screen-enter');localStorage.removeItem('guessSongRoomCode');localStorage.removeItem('guessSongPlayerName');show('hostControls',false);show('gameActive',false);show('finished',true);$('finalScores').innerHTML=d.players.map((p,i)=>`<div class="score-row"><span>${['🥇','🥈','🥉'][i]||`${i+1}.`} ${escapeHtml(p.name)}</span><b>${p.score} PTS</b></div>`).join('');$('finalScores').classList.remove('leaderboard');void $('finalScores').offsetWidth;$('finalScores').classList.add('leaderboard');});$('restartBtn').onclick=()=>socket.emit('game:restart');
+socket.on('game:finished',d=>{closeSingPeers();playSfx('win');burstConfetti();animate('finished','screen-enter');localStorage.removeItem('guessSongRoomCode');localStorage.removeItem('guessSongPlayerName');show('hostControls',false);show('gameActive',false);show('finished',true);$('finalScores').innerHTML=d.players.map((p,i)=>`<div class="score-row"><span>${['🥇','🥈','🥉'][i]||`${i+1}.`} ${escapeHtml(p.name)}</span><b>${p.score} PTS</b></div>`).join('');$('finalScores').classList.remove('leaderboard');void $('finalScores').offsetWidth;$('finalScores').classList.add('leaderboard');});$('restartBtn').onclick=()=>socket.emit('game:restart');
 $('openUpload').onclick=()=>{$('uploadModal').classList.remove('hidden');loadTracks()};$('closeUpload').onclick=()=>$('uploadModal').classList.add('hidden');$('uploadModal').onclick=e=>{if(e.target.id==='uploadModal')$('uploadModal').classList.add('hidden')};
 $('uploadForm').onsubmit=async e=>{
  e.preventDefault();
