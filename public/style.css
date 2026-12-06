@@ -90,3 +90,6 @@
 .track .delete-track{flex:none}
 .track-action-buttons .btn:disabled{opacity:.4;cursor:not-allowed;transform:none}
 @media(max-width:420px){.track-action-buttons{grid-template-columns:1fr}.track{gap:7px}.track span{min-width:0;overflow-wrap:anywhere}}
+
+/* Sing-along mode */
+.sing-panel{max-width:520px;margin:14px auto;padding:14px;border:1px solid #ff5ac855;border-radius:15px;background:linear-gradient(135deg,#ff5ac810,#9b6cff12)}.lyric-card{padding:18px;border-radius:12px;background:#080719;border:1px solid #ff5ac855}.lyric-card small{color:#ff8bd8;font-size:10px;letter-spacing:1px}.lyric-card p{font-size:20px;line-height:1.7;font-weight:700;color:#fff;margin:12px 0 2px;white-space:pre-wrap;overflow-wrap:anywhere}.sing-panel .btn{margin:8px 5px}.sing-playback{display:block;width:100%;margin:12px 0}.sing-panel .muted{line-height:1.6}
