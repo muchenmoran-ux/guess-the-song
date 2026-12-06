@@ -135,6 +135,7 @@ $('stopLiveSingBtn').onclick=()=>{socket.emit('sing:live-stop');closeSingPeers()
 $('enableLiveAudioBtn').onclick=()=>{$('singLiveAudio').play().then(()=>show('enableLiveAudioBtn',false)).catch(()=>toast('请检查手机媒体音量和浏览器声音权限。'));};
 socket.on('sing:live-ready',async d=>{
  if(d.singerId===socket.id||singSingerId===socket.id)return;
+ show('singBuzzBtn',true);
  $('singTurn').textContent=d.singerName+' 正在现场演唱，连接中…';
  try{
   const pc=makeSingPeer(d.singerId);
@@ -164,7 +165,7 @@ socket.on('sing:webrtc-ice',async d=>{
  if(!pc||!pc.remoteDescription){const pending=singPendingIce.get(d.from)||[];pending.push(d.candidate);singPendingIce.set(d.from,pending);return;}
  try{await pc.addIceCandidate(d.candidate)}catch{}
 });
-socket.on('sing:live-stop',()=>{closeSingPeers();$('singTurn').textContent='演唱者已结束直播。';});
+socket.on('sing:live-stop',()=>{closeSingPeers();show('singBuzzBtn',false);$('singTurn').textContent='演唱者已结束直播。';});
 function submitAnswer(answer){if(!answer.trim())return;socket.emit('answer:submit',{answer});$('feedback').textContent='答案已提交，等待结果…';$('answerArea').querySelectorAll('button,input').forEach(x=>x.disabled=true)}
 $('answerArea').addEventListener('submit',e=>{if(e.target.id==='answerForm'){e.preventDefault();const input=e.target.querySelector('input');if(input)submitAnswer(input.value)}});
 socket.on('answer:buzzed',d=>{playSfx('buzz');animate('answerArea','answer-pop');if(currentMode==='sing'){show('singBuzzBtn',false);show('answerForm',d.playerId===socket.id);$('feedback').textContent=d.playerId===socket.id?'你抢到了！快输入歌名！':`${d.name} 抢到了答题权！`;return;}if(d.playerId===socket.id){show('buzzInput',true);$('feedback').textContent='你抢到了！快输入歌名！';}else $('feedback').textContent=`${d.name} 抢到了答题权！`});
