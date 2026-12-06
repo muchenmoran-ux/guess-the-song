@@ -300,6 +300,31 @@ io.on('connection', socket => {
     else {player.combo=0;socket.emit('answer:result',{playerId:socket.id,correct:false,points:0,combo:0,score:player.score});if(room.mode==='sing'){room.current.buzzer=null;io.to(room.code).emit('sing:allow-buzz');}}
     emitRoom(room);
   });
+  socket.on('sing:live-ready',()=>{
+    const room=[...rooms.values()].find(r=>r.players.has(socket.id));
+    if(!room||room.mode!=='sing'||room.status!=='playing'||!room.current||room.current.revealed||room.current.singerId!==socket.id)return;
+    io.to(room.code).emit('sing:live-ready',{singerId:socket.id,singerName:room.current.singerName});
+  });
+  socket.on('sing:live-stop',()=>{
+    const room=[...rooms.values()].find(r=>r.players.has(socket.id));
+    if(!room||room.mode!=='sing'||!room.current||room.current.singerId!==socket.id)return;
+    io.to(room.code).emit('sing:live-stop',{singerId:socket.id});
+  });
+  socket.on('sing:webrtc-offer',({to,offer}={})=>{
+    const room=[...rooms.values()].find(r=>r.players.has(socket.id));
+    if(!room||room.mode!=='sing'||!room.current||room.current.revealed||room.current.singerId!==to||!room.players.has(to)||!offer)return;
+    io.to(to).emit('sing:webrtc-offer',{from:socket.id,offer});
+  });
+  socket.on('sing:webrtc-answer',({to,answer}={})=>{
+    const room=[...rooms.values()].find(r=>r.players.has(socket.id));
+    if(!room||room.mode!=='sing'||!room.current||room.current.revealed||room.current.singerId!==socket.id||!room.players.has(to)||!answer)return;
+    io.to(to).emit('sing:webrtc-answer',{from:socket.id,answer});
+  });
+  socket.on('sing:webrtc-ice',({to,candidate}={})=>{
+    const room=[...rooms.values()].find(r=>r.players.has(socket.id));
+    if(!room||room.mode!=='sing'||!room.current||room.current.revealed||!room.players.has(to)||!room.players.has(socket.id)||!candidate)return;
+    io.to(to).emit('sing:webrtc-ice',{from:socket.id,candidate});
+  });
   socket.on('sing:clip',({dataUrl}={})=>{const room=[...rooms.values()].find(r=>r.players.has(socket.id));if(!room||room.mode!=='sing'||!room.current||room.current.revealed||room.current.singerId!==socket.id||typeof dataUrl!=='string'||!/^data:audio\/(webm|mp4|ogg);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)||dataUrl.length>4_500_000)return sendError(socket,'录音无效或超过大小限制。');room.current.singClip=dataUrl;io.to(room.code).emit('sing:clip',{dataUrl,singerId:socket.id,singerName:room.current.singerName});});
   socket.on('answer:buzz',()=>{const room=[...rooms.values()].find(r=>r.players.has(socket.id)); if(!room||!room.current||room.current.revealed||room.current.buzzer||(room.mode==='sing'&&(!room.current.singClip||room.current.singerId===socket.id)))return; room.current.buzzer=socket.id; io.to(room.code).emit('answer:buzzed',{playerId:socket.id,name:room.players.get(socket.id).name});});
   socket.on('host:skip',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room||room.status!=='playing'||!room.current||room.current.revealed)return;endRound(room);});
