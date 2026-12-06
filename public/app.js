@@ -69,8 +69,10 @@ $('readyBtn').onclick=()=>{unlockMediaAudio();socket.emit('player:ready');$('rea
 $('copyCode').onclick=async()=>{try{await navigator.clipboard.writeText(roomCode);toast('邀请码已复制')}catch{toast('房间邀请码：'+roomCode)}};
 $('leaveBtn').onclick=()=>{socket.emit('room:leave');localStorage.removeItem('guessSongRoomCode');localStorage.removeItem('guessSongPlayerName');location.reload()};
 socket.on('round:prepare',d=>{
- const audio=$('audio');audio.pause();audio.preload='auto';audio.src=d.audioUrl;audio.load();
+ const audio=$('audio');audio.pause();
  const ready=()=>socket.emit('round:ready');
+ if(d.mode==='sing'){ready();return;}
+ audio.preload='auto';audio.src=d.audioUrl;audio.load();
  if(audio.readyState>=3) ready();
  else {
   let sent=false;const done=()=>{if(sent)return;sent=true;audio.removeEventListener('canplay',done);audio.removeEventListener('error',done);ready();};
@@ -79,7 +81,7 @@ socket.on('round:prepare',d=>{
  }
 });
 socket.on('round:start',d=>{playSfx('start');animate('timerRing','timer-pulse');audioStarted=false;show('gameIdle',false);show('gameActive',true);show('finished',false);show('reveal',false);show('nextBtn',false);$('feedback').textContent='';$('roundLabel').textContent=`ROUND ${String(d.round).padStart(2,'0')} / ${d.total}`;$('modeLabel').textContent=d.mode.toUpperCase()+' MODE';$('listenText').textContent=d.mode==='artist'?'仔细听，猜猜这位歌手是谁！':'仔细听，猜猜这是什么歌！';$('answerArea').innerHTML='';
- if(d.mode==='sing'){$('answerArea').innerHTML='<form id="answerForm"><input id="answerInput" placeholder="输入歌曲名称..." autocomplete="off"><button class="btn primary" type="submit">提交答案</button></form>';}
+ if(d.mode==='sing'){$('answerArea').innerHTML='<form id="answerForm" class="hidden"><input id="answerInput" placeholder="输入歌曲名称..." autocomplete="off"><button class="btn primary" type="submit">提交答案</button></form>';}
  else if(d.mode==='choice'){$('answerArea').innerHTML=`<div class="choice-grid">${d.choices.map(c=>`<button class="choice" data-answer="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('')}</div>`;$('answerArea').querySelectorAll('button').forEach(b=>b.onclick=()=>submitAnswer(b.dataset.answer));}
  else if(d.mode==='buzzer'){$('answerArea').innerHTML='<button class="buzz-btn" id="buzzBtn">抢答！<br><small>BUZZ IN</small></button><div id="buzzInput" class="hidden"><form id="answerForm"><input id="answerInput" placeholder="抢到后输入歌名"><button class="btn primary">提交</button></form></div>';$('buzzBtn').onclick=()=>socket.emit('answer:buzz');}
  else $('answerArea').innerHTML=`<form id="answerForm"><input id="answerInput" placeholder="${d.mode==='artist'?'输入歌手名字...':'输入歌曲名称...'}" autocomplete="off"><button class="btn primary" type="submit">提交答案</button></form>`;
@@ -87,7 +89,7 @@ socket.on('round:start',d=>{playSfx('start');animate('timerRing','timer-pulse');
  const form=$('answerForm');if(form)form.onsubmit=e=>{e.preventDefault();submitAnswer($('answerInput').value)};
  const audio=$('audio');const wait=Math.max(0,d.startedAt-(Date.now()+serverClockOffset));
  clearTimeout(clipStopTimer);audio.volume=Number($('volumeControl').value)/100;
- const playNow=()=>{audio.play().then(()=>{audioStarted=true;show('manualPlayBtn',false);$('feedback').textContent='';if(d.clipDuration>0)clipStopTimer=setTimeout(()=>{if(audioStarted)audio.pause();},d.clipDuration*1000);}).catch(()=>{audioStarted=false;show('manualPlayBtn',true);$('feedback').textContent='iPhone 需要手动开始播放，请点击下方按钮。';});};
+ const playNow=()=>{if(d.mode==='sing'){audio.pause();return;}audio.play().then(()=>{audioStarted=true;show('manualPlayBtn',false);$('feedback').textContent='';if(d.clipDuration>0)clipStopTimer=setTimeout(()=>{if(audioStarted)audio.pause();},d.clipDuration*1000);}).catch(()=>{audioStarted=false;show('manualPlayBtn',true);$('feedback').textContent='iPhone 需要手动开始播放，请点击下方按钮。';});};
  clearTimeout(window.pendingAudioStart);window.pendingAudioStart=setTimeout(playNow,wait);
  clearInterval(roundTimer);const tick=()=>{const now=Date.now()+serverClockOffset;const remain=Math.max(0,Math.ceil((d.startedAt+d.duration*1000-now)/1000));$('timer').textContent=remain;if(remain===0)clearInterval(roundTimer)};tick();roundTimer=setInterval(tick,250);
 });
@@ -96,7 +98,7 @@ async function startSingRecording(){try{if(!navigator.mediaDevices?.getUserMedia
 $('recordSingBtn').onclick=startSingRecording;
 $('stopSingBtn').onclick=()=>{if(singRecorder&&singRecorder.state==='recording')singRecorder.stop();show('stopSingBtn',false);$('singTurn').textContent='录音已提交，等待其他玩家抢答…'};
 $('singBuzzBtn').onclick=()=>socket.emit('answer:buzz');
-socket.on('sing:clip',d=>{const player=$('singPlayback');player.src=d.dataUrl;player.classList.remove('hidden');$('singTurn').textContent=`${d.singerName} 已完成演唱！听完后抢答。`;show('singBuzzBtn',d.singerId!==socket.id);});
+socket.on('sing:clip',d=>{const player=$('singPlayback');player.src=d.dataUrl;player.classList.remove('hidden');$('singTurn').textContent=`${d.singerName} 已完成演唱！听完后抢答。`;show('singBuzzBtn',d.singerId!==socket.id);if(d.singerId!==socket.id)show('answerForm',true);});
 function submitAnswer(answer){if(!answer.trim())return;socket.emit('answer:submit',{answer});$('feedback').textContent='答案已提交，等待结果…';$('answerArea').querySelectorAll('button,input').forEach(x=>x.disabled=true)}
 $('answerArea').addEventListener('submit',e=>{if(e.target.id==='answerForm'){e.preventDefault();const input=e.target.querySelector('input');if(input)submitAnswer(input.value)}});
 socket.on('answer:buzzed',d=>{playSfx('buzz');animate('answerArea','answer-pop');if(d.playerId===socket.id){show('buzzInput',true);$('feedback').textContent='你抢到了！快输入歌名！';}else $('feedback').textContent=`${d.name} 抢到了答题权！`});
