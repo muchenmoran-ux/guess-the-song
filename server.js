@@ -8,7 +8,7 @@ const crypto = require('crypto');
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: '*' } });
+const io = new Server(server, { cors: { origin: '*' }, maxHttpBufferSize: 5e6 });
 const PORT = process.env.PORT || 3000;
 const MAX_PLAYERS = 10;
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
@@ -86,7 +86,7 @@ app.post('/api/tracks', upload.single('audio'), (req, res) => {
   const title = String(req.body.title || '').trim();
   if (!title) { fs.unlinkSync(req.file.path); return res.status(400).json({error:'请填写歌曲名称'}); }
   const allowedCategories=['华语','欧美','K-pop','J-pop','游戏动漫','其他']; const category=allowedCategories.includes(req.body.category)?req.body.category:'其他';
-  const track = { id: crypto.randomUUID(), title, artist: String(req.body.artist || '未知歌手').trim(), language: String(req.body.language || '其他'), category, url: `/uploads/${req.file.filename}` };
+  const track = { id: crypto.randomUUID(), title, artist: String(req.body.artist || '未知歌手').trim(), lyric: String(req.body.lyric || '').trim().slice(0,1200), language: String(req.body.language || '其他'), category, url: `/uploads/${req.file.filename}` };
   const tracks = readTracks(); tracks.push(track); writeTracks(tracks); res.json({ok:true, track:{id:track.id,title:track.title,artist:track.artist,language:track.language,category:track.category}});
 });
 app.patch('/api/tracks/:id', (req,res) => {
@@ -94,11 +94,12 @@ app.patch('/api/tracks/:id', (req,res) => {
   if(!track) return res.status(404).json({error:'找不到这首歌'});
   const title=String(req.body.title??track.title).trim().slice(0,160);
   const artist=String(req.body.artist??track.artist).trim().slice(0,120)||'未知歌手';
+  const lyric=String(req.body.lyric??track.lyric??'').trim().slice(0,1200);
   const language=String(req.body.language??track.language).trim().slice(0,30)||'其他';
   const allowedCategories=['华语','欧美','K-pop','J-pop','游戏动漫','其他'];
   const category=allowedCategories.includes(req.body.category)?req.body.category:track.category||'其他';
   if(!title) return res.status(400).json({error:'歌曲名称不能为空'});
-  Object.assign(track,{title,artist,language,category});
+  Object.assign(track,{title,artist,lyric,language,category});
   writeTracks(tracks);
   res.json({ok:true,track:{id:track.id,title:track.title,artist:track.artist,language:track.language,category:track.category}});
 });
@@ -148,7 +149,7 @@ app.get('/api/backup', (req,res) => {
     if(!filename || !fs.existsSync(full)) continue;
     const ext=path.extname(filename).toLowerCase();
     if(!['.mp3','.wav','.ogg','.m4a','.aac','.webm'].includes(ext)) continue;
-    const item={id:track.id,title:track.title,artist:track.artist,language:track.language,category:track.category||'其他',audioFileName:filename,audioBase64:fs.readFileSync(full).toString('base64')};
+    const item={id:track.id,title:track.title,artist:track.artist,lyric:track.lyric||'',language:track.language,category:track.category||'其他',audioFileName:filename,audioBase64:fs.readFileSync(full).toString('base64')};
     if(!first) res.write(',');
     res.write(JSON.stringify(item));
     first=false;
@@ -191,6 +192,7 @@ app.post('/api/restore', (req,res,next) => {
       tracks.push({
         id,title,
         artist:String(item.artist||'未知歌手').trim().slice(0,120)||'未知歌手',
+        lyric:String(item.lyric||'').trim().slice(0,1200),
         language:String(item.language||'其他').trim().slice(0,30)||'其他',
         category:allowedCategories.includes(item.category)?item.category:'其他',
         url:`/uploads/${filename}`
@@ -227,14 +229,15 @@ function startRound(room) {
   while(choices.length<4) choices.push(`选项 ${choices.length+1}`);
   choices.sort(()=>Math.random()-.5);
   const duration=room.answerDuration||30;
-  room.current={track,choices,startedAt:null,duration,buzzer:null,answered:[],revealed:false,readyPlayers:new Set(),preparing:true};
-  io.to(room.code).emit('round:prepare',{round:room.round,mode:room.mode,audioUrl:track.url,choices:room.mode==='choice'?choices:[],total:room.rounds,clipDuration:room.clipDuration||10});
+  const singer=[...room.players.values()][(room.round-1)%Math.max(1,room.players.size)];
+  room.current={track,choices,startedAt:null,duration,buzzer:null,answered:[],revealed:false,readyPlayers:new Set(),preparing:true,singerId:singer?.id||null,singerName:singer?.name||'玩家',singClip:null};
+  io.to(room.code).emit('round:prepare',{round:room.round,mode:room.mode,audioUrl:track.url,choices:room.mode==='choice'?choices:[],total:room.rounds,clipDuration:room.clipDuration||10,lyric:room.mode==='sing'?(track.lyric||'请房主先为这首歌添加一段歌词。'):null,singerId:room.mode==='sing'?room.current.singerId:null,singerName:room.mode==='sing'?room.current.singerName:null});
   emitRoom(room);
   const beginRound=()=>{
     if(!room.current || room.current.track.id!==track.id || !room.current.preparing) return;
     room.current.preparing=false;
     room.current.startedAt=Date.now()+1800;
-    io.to(room.code).emit('round:start',{round:room.round,mode:room.mode,startedAt:room.current.startedAt,duration, audioUrl:track.url, choices:room.mode==='choice'?choices:[], total:room.rounds, clipDuration:room.clipDuration||10});
+    io.to(room.code).emit('round:start',{round:room.round,mode:room.mode,startedAt:room.current.startedAt,duration, audioUrl:track.url, choices:room.mode==='choice'?choices:[], total:room.rounds, clipDuration:room.clipDuration||10,lyric:room.mode==='sing'?(track.lyric||'请房主先为这首歌添加一段歌词。'):null,singerId:room.mode==='sing'?room.current.singerId:null,singerName:room.mode==='sing'?room.current.singerName:null});
     emitRoom(room);
     clearTimeout(room.roundTimer);
     room.roundTimer=setTimeout(()=>endRound(room),duration*1000+1800);
@@ -268,7 +271,7 @@ io.on('connection', socket => {
   });
   socket.on('room:create', ({name,mode='classic',category='全部',rounds=10,clipDuration=10,answerDuration=30,playerId}={}) => {
     let c; do { c=code(); } while(rooms.has(c));
-    const room={code:c,hostId:socket.id,players:new Map(),mode:['classic','buzzer','choice','mix','artist'].includes(mode)?mode:'classic',category:['全部','华语','欧美','K-pop','J-pop','游戏动漫','其他'].includes(category)?category:'全部',rounds:Math.min(20,Math.max(5,Number(rounds)||10)),clipDuration:Math.min(20,Math.max(5,Number(clipDuration)||10)),answerDuration:[15,20,30,45,60].includes(Number(answerDuration))?Number(answerDuration):30,round:0,status:'lobby',used:[],current:null};
+    const room={code:c,hostId:socket.id,players:new Map(),mode:['classic','buzzer','choice','mix','artist','sing'].includes(mode)?mode:'classic',category:['全部','华语','欧美','K-pop','J-pop','游戏动漫','其他'].includes(category)?category:'全部',rounds:Math.min(20,Math.max(5,Number(rounds)||10)),clipDuration:Math.min(20,Math.max(5,Number(clipDuration)||10)),answerDuration:[15,20,30,45,60].includes(Number(answerDuration))?Number(answerDuration):30,round:0,status:'lobby',used:[],current:null};
     const playerProfile=getOrCreatePlayer(readPlayers(),playerId,name);if(!playerProfile)return sendError(socket,'玩家资料编号无效，请刷新网页重试。');room.players.set(socket.id,{id:socket.id,playerKey:playerProfile.id,name:cleanName(name),score:0,combo:0,bestCombo:0,ready:true,online:true}); rooms.set(c,room); socket.join(c); socket.emit('room:joined',{code:c,host:true}); emitRoom(room);
   });
   socket.on('room:join',({code:c,name,playerId}={})=>{
@@ -290,13 +293,15 @@ io.on('connection', socket => {
     const room=[...rooms.values()].find(r=>r.players.has(socket.id)); if(!room||room.status!=='playing'||!room.current||room.current.revealed)return;
     const player=room.players.get(socket.id); if(room.mode==='buzzer' && room.current.buzzer!==socket.id) return sendError(socket,'先抢答成功才能提交答案。'); if(room.current.answered.includes(socket.id))return;
     room.current.answered.push(socket.id);
+    if(room.mode==='sing' && room.current.buzzer!==socket.id) return sendError(socket,'先按抢答按钮才能猜歌名。');
     const expectedAnswer=room.mode==='artist'?room.current.track.artist:room.current.track.title;
     const correct=normalize(answer)===normalize(expectedAnswer);
-    if(correct){const elapsed=Math.min(room.current.duration,Math.max(0,(Date.now()-room.current.startedAt)/1000));const speedPoints=Math.max(0,Math.round((room.current.duration-elapsed)*2));player.combo=(player.combo||0)+1;player.bestCombo=Math.max(player.bestCombo||0,player.combo);const comboBonus=Math.min(50,Math.max(0,player.combo-1)*10);const points=Math.max(30,Math.round(120-elapsed*4))+speedPoints+comboBonus;player.score+=points;io.to(room.code).emit('answer:result',{playerId:socket.id,name:player.name,correct:true,points,speedPoints,comboBonus,combo:player.combo,score:player.score});if(room.mode==='buzzer'||room.mode==='mix')endRound(room);}
+    if(correct){const elapsed=Math.min(room.current.duration,Math.max(0,(Date.now()-room.current.startedAt)/1000));const speedPoints=Math.max(0,Math.round((room.current.duration-elapsed)*2));player.combo=(player.combo||0)+1;player.bestCombo=Math.max(player.bestCombo||0,player.combo);const comboBonus=Math.min(50,Math.max(0,player.combo-1)*10);const points=Math.max(30,Math.round(120-elapsed*4))+speedPoints+comboBonus;player.score+=points;io.to(room.code).emit('answer:result',{playerId:socket.id,name:player.name,correct:true,points,speedPoints,comboBonus,combo:player.combo,score:player.score});if(room.mode==='buzzer'||room.mode==='mix'||room.mode==='sing')endRound(room);}
     else {player.combo=0;socket.emit('answer:result',{playerId:socket.id,correct:false,points:0,combo:0,score:player.score});}
     emitRoom(room);
   });
-  socket.on('answer:buzz',()=>{const room=[...rooms.values()].find(r=>r.players.has(socket.id)); if(!room||!room.current||room.current.revealed||room.current.buzzer)return; room.current.buzzer=socket.id; io.to(room.code).emit('answer:buzzed',{playerId:socket.id,name:room.players.get(socket.id).name});});
+  socket.on('sing:clip',({dataUrl}={})=>{const room=[...rooms.values()].find(r=>r.players.has(socket.id));if(!room||room.mode!=='sing'||!room.current||room.current.revealed||room.current.singerId!==socket.id||typeof dataUrl!=='string'||!/^data:audio\/(webm|mp4|ogg);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)||dataUrl.length>4_500_000)return sendError(socket,'录音无效或超过大小限制。');room.current.singClip=dataUrl;io.to(room.code).emit('sing:clip',{dataUrl,singerId:socket.id,singerName:room.current.singerName});});
+  socket.on('answer:buzz',()=>{const room=[...rooms.values()].find(r=>r.players.has(socket.id)); if(!room||!room.current||room.current.revealed||room.current.buzzer||(room.mode==='sing'&&(!room.current.singClip||room.current.singerId===socket.id)))return; room.current.buzzer=socket.id; io.to(room.code).emit('answer:buzzed',{playerId:socket.id,name:room.players.get(socket.id).name});});
   socket.on('host:skip',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room||room.status!=='playing'||!room.current||room.current.revealed)return;endRound(room);});
   socket.on('host:end',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id);if(!room||room.status!=='playing')return;if(room.current)room.current.revealed=true;finishGame(room);});
   socket.on('game:next',()=>{const room=[...rooms.values()].find(r=>r.hostId===socket.id); if(!room||room.status!=='playing'||!room.current?.revealed)return; clearTimeout(room.nextTimer); if(room.round>=room.rounds)finishGame(room);else startRound(room);});
@@ -319,9 +324,10 @@ io.on('connection', socket => {
       if(room.current.revealed){
         socket.emit('round:reveal',{title:room.current.track.title,artist:room.current.track.artist,language:room.current.track.language,players:[...room.players.values()].map(p=>({name:p.name,score:p.score}))});
       }else if(room.current.preparing){
-        socket.emit('round:prepare',{round:room.round,mode:room.mode,audioUrl:room.current.track.url,choices:room.mode==='choice'?room.current.choices:[],total:room.rounds,clipDuration:room.clipDuration||10});
+        socket.emit('round:prepare',{round:room.round,mode:room.mode,audioUrl:room.current.track.url,choices:room.mode==='choice'?room.current.choices:[],total:room.rounds,clipDuration:room.clipDuration||10,lyric:room.mode==='sing'?(room.current.track.lyric||'请房主先为这首歌添加一段歌词。'):null,singerId:room.mode==='sing'?room.current.singerId:null,singerName:room.mode==='sing'?room.current.singerName:null});
       }else{
-        socket.emit('round:start',{round:room.round,mode:room.mode,startedAt:room.current.startedAt,duration:room.current.duration,audioUrl:room.current.track.url,choices:room.mode==='choice'?room.current.choices:[],total:room.rounds,clipDuration:room.clipDuration||10});
+        socket.emit('round:start',{round:room.round,mode:room.mode,startedAt:room.current.startedAt,duration:room.current.duration,audioUrl:room.current.track.url,choices:room.mode==='choice'?room.current.choices:[],total:room.rounds,clipDuration:room.clipDuration||10,lyric:room.mode==='sing'?(room.current.track.lyric||'请房主先为这首歌添加一段歌词。'):null,singerId:room.mode==='sing'?room.current.singerId:null,singerName:room.mode==='sing'?room.current.singerName:null});
+        if(room.mode==='sing'&&room.current.singClip) socket.emit('sing:clip',{dataUrl:room.current.singClip,singerId:room.current.singerId,singerName:room.current.singerName});
       }
     }
   });
