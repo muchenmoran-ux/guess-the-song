@@ -69,24 +69,16 @@ $('readyBtn').onclick=()=>{unlockMediaAudio();socket.emit('player:ready');$('rea
 $('copyCode').onclick=async()=>{try{await navigator.clipboard.writeText(roomCode);toast('邀请码已复制')}catch{toast('房间邀请码：'+roomCode)}};
 $('leaveBtn').onclick=()=>{closeSingPeers();socket.emit('room:leave');localStorage.removeItem('guessSongRoomCode');localStorage.removeItem('guessSongPlayerName');location.reload()};
 socket.on('round:prepare',d=>{
- const audio=$('audio');audio.pause();audio.muted=false;audio.currentTime=0;
- audio.controls=false;audio.removeAttribute('src');audio.load();
- show('manualPlayBtn',false);
+ const audio=$('audio');audio.pause();
  const ready=()=>socket.emit('round:ready');
  if(d.mode==='sing'){ready();return;}
- let sent=false;
- const done=()=>{if(sent)return;sent=true;ready();};
- audio.onerror=()=>{
-  const err=audio.error;
-  $('feedback').textContent='歌曲文件加载失败（媒体错误 '+(err?err.code:'未知')+'）。请尝试重新上传 MP3 音频。';
-  done();
- };
- audio.oncanplay=()=>{done();};
- audio.preload='auto';
- audio.src=d.audioUrl;
- audio.load();
- if(audio.readyState>=3)done();
- setTimeout(done,8000);
+ audio.preload='auto';audio.src=d.audioUrl;audio.load();
+ if(audio.readyState>=3) ready();
+ else {
+  let sent=false;const done=()=>{if(sent)return;sent=true;audio.removeEventListener('canplay',done);audio.removeEventListener('error',done);ready();};
+  audio.addEventListener('canplay',done,{once:true});audio.addEventListener('error',done,{once:true});
+  setTimeout(done,6000);
+ }
 });
 socket.on('round:start',d=>{singSingerId=d.singerId||null;playSfx('start');animate('timerRing','timer-pulse');audioStarted=false;show('gameIdle',false);show('gameActive',true);show('finished',false);show('reveal',false);show('nextBtn',false);$('feedback').textContent='';$('roundLabel').textContent=`ROUND ${String(d.round).padStart(2,'0')} / ${d.total}`;$('modeLabel').textContent=d.mode.toUpperCase()+' MODE';$('listenText').textContent=d.mode==='artist'?'仔细听，猜猜这位歌手是谁！':'仔细听，猜猜这是什么歌！';$('answerArea').innerHTML='';
  if(d.mode==='sing'){$('answerArea').innerHTML='<form id="answerForm" class="hidden"><input id="answerInput" placeholder="输入歌曲名称..." autocomplete="off"><button class="btn primary" type="submit">提交答案</button></form>';}
@@ -97,19 +89,11 @@ socket.on('round:start',d=>{singSingerId=d.singerId||null;playSfx('start');anima
  const form=$('answerForm');if(form)form.onsubmit=e=>{e.preventDefault();submitAnswer($('answerInput').value)};
  const audio=$('audio');const wait=Math.max(0,d.startedAt-(Date.now()+serverClockOffset));
  clearTimeout(clipStopTimer);audio.volume=Number($('volumeControl').value)/100;
- const playNow=()=>{if(d.mode==='sing'){audio.pause();audio.controls=false;audio.classList.remove('audio-visible');show('manualPlayBtn',false);return;}
-  audio.muted=false;
-  audio.volume=Number($('volumeControl').value)/100;
-  audio.controls=true;audio.classList.add('audio-visible');
-  audio.setAttribute('playsinline','');audio.setAttribute('webkit-playsinline','');
-  show('manualPlayBtn',false);
-  if(audio.error){const e=audio.error;$('feedback').textContent='歌曲加载失败（媒体错误 '+e.code+'）。请重新上传 MP3。';}
-  else $('feedback').textContent=audio.readyState>=3?'歌曲已加载，可以播放。':'正在加载歌曲，请稍候…';
- };
+ const playNow=()=>{if(d.mode==='sing'){audio.pause();return;}audio.play().then(()=>{audioStarted=true;show('manualPlayBtn',false);$('feedback').textContent='';if(d.clipDuration>0)clipStopTimer=setTimeout(()=>{if(audioStarted)audio.pause();},d.clipDuration*1000);}).catch(()=>{audioStarted=false;show('manualPlayBtn',true);$('feedback').textContent='iPhone 需要手动开始播放，请点击下方按钮。';});};
  clearTimeout(window.pendingAudioStart);window.pendingAudioStart=setTimeout(playNow,wait);
  clearInterval(roundTimer);const tick=()=>{const now=Date.now()+serverClockOffset;const remain=Math.max(0,Math.ceil((d.startedAt+d.duration*1000-now)/1000));$('timer').textContent=remain;if(remain===0)clearInterval(roundTimer)};tick();roundTimer=setInterval(tick,250);
 });
-$('manualPlayBtn').onclick=()=>{const audio=$('audio');audio.muted=false;audio.volume=Number($('volumeControl').value)/100;audio.controls=true;audio.play().then(()=>{audioStarted=true;$('feedback').textContent='';}).catch(()=>{audioStarted=false;$('feedback').textContent='播放失败。请使用下方原生播放器按钮重试。';});};
+$('manualPlayBtn').onclick=()=>{unlockMediaAudio();const audio=$('audio');audio.play().then(()=>{audioStarted=true;show('manualPlayBtn',false);$('feedback').textContent='';}).catch(()=>toast('仍无法播放，请检查手机静音键和媒体音量后重试。'));};
 function closeSingPeers(){
  singPeers.forEach(pc=>{try{pc.close()}catch{}});
  singPeers.clear();singPendingIce.clear();
