@@ -74,13 +74,19 @@ socket.on('round:prepare',d=>{
  show('manualPlayBtn',false);
  const ready=()=>socket.emit('round:ready');
  if(d.mode==='sing'){ready();return;}
- audio.preload='auto';audio.src=d.audioUrl;audio.load();
- if(audio.readyState>=3) ready();
- else {
-  let sent=false;const done=()=>{if(sent)return;sent=true;audio.removeEventListener('canplay',done);audio.removeEventListener('error',done);ready();};
-  audio.addEventListener('canplay',done,{once:true});audio.addEventListener('error',done,{once:true});
-  setTimeout(done,6000);
- }
+ let sent=false;
+ const done=()=>{if(sent)return;sent=true;ready();};
+ audio.onerror=()=>{
+  const err=audio.error;
+  $('feedback').textContent='歌曲文件加载失败（媒体错误 '+(err?err.code:'未知')+'）。请尝试重新上传 MP3 音频。';
+  done();
+ };
+ audio.oncanplay=()=>{done();};
+ audio.preload='auto';
+ audio.src=d.audioUrl;
+ audio.load();
+ if(audio.readyState>=3)done();
+ setTimeout(done,8000);
 });
 socket.on('round:start',d=>{singSingerId=d.singerId||null;playSfx('start');animate('timerRing','timer-pulse');audioStarted=false;show('gameIdle',false);show('gameActive',true);show('finished',false);show('reveal',false);show('nextBtn',false);$('feedback').textContent='';$('roundLabel').textContent=`ROUND ${String(d.round).padStart(2,'0')} / ${d.total}`;$('modeLabel').textContent=d.mode.toUpperCase()+' MODE';$('listenText').textContent=d.mode==='artist'?'仔细听，猜猜这位歌手是谁！':'仔细听，猜猜这是什么歌！';$('answerArea').innerHTML='';
  if(d.mode==='sing'){$('answerArea').innerHTML='<form id="answerForm" class="hidden"><input id="answerInput" placeholder="输入歌曲名称..." autocomplete="off"><button class="btn primary" type="submit">提交答案</button></form>';}
@@ -92,14 +98,13 @@ socket.on('round:start',d=>{singSingerId=d.singerId||null;playSfx('start');anima
  const audio=$('audio');const wait=Math.max(0,d.startedAt-(Date.now()+serverClockOffset));
  clearTimeout(clipStopTimer);audio.volume=Number($('volumeControl').value)/100;
  const playNow=()=>{if(d.mode==='sing'){audio.pause();audio.controls=false;audio.classList.remove('audio-visible');show('manualPlayBtn',false);return;}
-  audio.pause();audio.src=d.audioUrl||audio.src;audio.load();audio.muted=false;
+  audio.muted=false;
   audio.volume=Number($('volumeControl').value)/100;
   audio.controls=true;audio.classList.add('audio-visible');
   audio.setAttribute('playsinline','');audio.setAttribute('webkit-playsinline','');
   show('manualPlayBtn',false);
-  $('feedback').textContent='请使用下方播放器的 ▶ 按钮播放。';
-  audio.oncanplay=()=>{$('feedback').textContent='歌曲已加载，可以播放。';};
-  audio.onerror=()=>{const e=audio.error;$('feedback').textContent='歌曲加载失败（错误 '+(e?e.code:'未知')+'），请检查音频格式或歌曲文件。';};
+  if(audio.error){const e=audio.error;$('feedback').textContent='歌曲加载失败（媒体错误 '+e.code+'）。请重新上传 MP3。';}
+  else $('feedback').textContent=audio.readyState>=3?'歌曲已加载，可以播放。':'正在加载歌曲，请稍候…';
  };
  clearTimeout(window.pendingAudioStart);window.pendingAudioStart=setTimeout(playNow,wait);
  clearInterval(roundTimer);const tick=()=>{const now=Date.now()+serverClockOffset;const remain=Math.max(0,Math.ceil((d.startedAt+d.duration*1000-now)/1000));$('timer').textContent=remain;if(remain===0)clearInterval(roundTimer)};tick();roundTimer=setInterval(tick,250);
