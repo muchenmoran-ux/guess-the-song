@@ -70,6 +70,7 @@ $('copyCode').onclick=async()=>{try{await navigator.clipboard.writeText(roomCode
 $('leaveBtn').onclick=()=>{closeSingPeers();socket.emit('room:leave');localStorage.removeItem('guessSongRoomCode');localStorage.removeItem('guessSongPlayerName');location.reload()};
 socket.on('round:prepare',d=>{
  const audio=$('audio');audio.pause();audio.muted=false;audio.currentTime=0;
+ audio.controls=false;audio.removeAttribute('src');audio.load();
  show('manualPlayBtn',false);
  const ready=()=>socket.emit('round:ready');
  if(d.mode==='sing'){ready();return;}
@@ -90,17 +91,20 @@ socket.on('round:start',d=>{singSingerId=d.singerId||null;playSfx('start');anima
  const form=$('answerForm');if(form)form.onsubmit=e=>{e.preventDefault();submitAnswer($('answerInput').value)};
  const audio=$('audio');const wait=Math.max(0,d.startedAt-(Date.now()+serverClockOffset));
  clearTimeout(clipStopTimer);audio.volume=Number($('volumeControl').value)/100;
- const playNow=()=>{if(d.mode==='sing'){audio.pause();show('manualPlayBtn',false);return;}
-  // Keep an explicit user-gesture playback control available for iOS Safari.
-  show('manualPlayBtn',true);
-  $('manualPlayBtn').textContent='▶ 播放歌曲（iPhone 请点击）';
-  audio.muted=false;audio.volume=Number($('volumeControl').value)/100;
-  audio.play().then(()=>{audioStarted=true;$('feedback').textContent='';if(d.clipDuration>0)clipStopTimer=setTimeout(()=>{if(audioStarted)audio.pause();},d.clipDuration*1000);}).catch(()=>{audioStarted=false;$('feedback').textContent='自动播放受限，请点击「播放歌曲」开始听歌。';});
+ const playNow=()=>{if(d.mode==='sing'){audio.pause();audio.controls=false;show('manualPlayBtn',false);return;}
+  audio.pause();audio.src=d.audioUrl||audio.src;audio.load();audio.muted=false;
+  audio.volume=Number($('volumeControl').value)/100;
+  audio.controls=true;
+  audio.setAttribute('playsinline','');audio.setAttribute('webkit-playsinline','');
+  show('manualPlayBtn',false);
+  $('feedback').textContent='请使用下方播放器的 ▶ 按钮播放。';
+  audio.oncanplay=()=>{$('feedback').textContent='歌曲已加载，可以播放。';};
+  audio.onerror=()=>{const e=audio.error;$('feedback').textContent='歌曲加载失败（错误 '+(e?e.code:'未知')+'），请检查音频格式或歌曲文件。';};
  };
  clearTimeout(window.pendingAudioStart);window.pendingAudioStart=setTimeout(playNow,wait);
  clearInterval(roundTimer);const tick=()=>{const now=Date.now()+serverClockOffset;const remain=Math.max(0,Math.ceil((d.startedAt+d.duration*1000-now)/1000));$('timer').textContent=remain;if(remain===0)clearInterval(roundTimer)};tick();roundTimer=setInterval(tick,250);
 });
-$('manualPlayBtn').onclick=()=>{const audio=$('audio');audio.muted=false;audio.volume=Number($('volumeControl').value)/100;audio.play().then(()=>{audioStarted=true;$('feedback').textContent='';$('manualPlayBtn').textContent='▶ 重新播放歌曲';}).catch(err=>{audioStarted=false;toast('播放失败：请检查 iPhone 静音模式、媒体音量及 Safari 网站声音设置。');});};
+$('manualPlayBtn').onclick=()=>{const audio=$('audio');audio.muted=false;audio.volume=Number($('volumeControl').value)/100;audio.controls=true;audio.play().then(()=>{audioStarted=true;$('feedback').textContent='';}).catch(()=>{audioStarted=false;$('feedback').textContent='播放失败。请使用下方原生播放器按钮重试。';});};
 function closeSingPeers(){
  singPeers.forEach(pc=>{try{pc.close()}catch{}});
  singPeers.clear();singPendingIce.clear();
