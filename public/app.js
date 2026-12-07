@@ -110,8 +110,11 @@ function makeSingPeer(peerId){
  pc.ontrack=e=>{
   const remote=$('singLiveAudio');
   if(e.streams&&e.streams[0])remote.srcObject=e.streams[0];
+  else remote.srcObject=new MediaStream([e.track]);
+  remote.muted=false;remote.volume=1;
+  remote.playsInline=true;
   remote.classList.remove('hidden');
-  remote.play().catch(()=>{show('enableLiveAudioBtn',true);$('singTurn').textContent='已连接演唱直播，点击「启用实时声音」开始收听。';});
+  remote.play().then(()=>{show('enableLiveAudioBtn',false);$('singTurn').textContent='🔊 已连接现场演唱';}).catch(()=>{show('enableLiveAudioBtn',true);$('singTurn').textContent='已连接演唱直播，请点击「启用实时声音」开始收听。';});
  };
  pc.onconnectionstatechange=()=>{
   if(['failed','disconnected','closed'].includes(pc.connectionState)){
@@ -132,13 +135,20 @@ async function startLiveSinging(){
 }
 $('startLiveSingBtn').onclick=startLiveSinging;
 $('stopLiveSingBtn').onclick=()=>{socket.emit('sing:live-stop');closeSingPeers();$('singTurn').textContent='你已结束现场演唱。';};
-$('enableLiveAudioBtn').onclick=()=>{$('singLiveAudio').play().then(()=>show('enableLiveAudioBtn',false)).catch(()=>toast('请检查手机媒体音量和浏览器声音权限。'));};
+$('enableLiveAudioBtn').onclick=()=>{const audio=$('singLiveAudio');audio.muted=false;audio.volume=1;audio.playsInline=true;audio.play().then(()=>{show('enableLiveAudioBtn',false);$('singTurn').textContent='🔊 正在收听现场演唱';}).catch(()=>toast('仍无法播放：请确认 iPhone 未静音，并检查 Safari 页面声音。'));};
 socket.on('sing:live-ready',async d=>{
  if(d.singerId===socket.id||singSingerId===socket.id)return;
  show('singBuzzBtn',true);
  $('singTurn').textContent=d.singerName+' 正在现场演唱，连接中…';
  try{
   const pc=makeSingPeer(d.singerId);
+  // Explicitly request the singer's audio track; without this recvonly
+  // transceiver, Safari may create an offer with no audio media section.
+  if(pc.getTransceivers().every(t=>t.receiver.track.kind!=='audio')){
+   pc.addTransceiver('audio',{direction:'recvonly'});
+  }
+  show('enableLiveAudioBtn',true);
+  $('singTurn').textContent=d.singerName+' 正在现场演唱，点击「启用实时声音」后收听…';
   const offer=await pc.createOffer();await pc.setLocalDescription(offer);
   socket.emit('sing:webrtc-offer',{to:d.singerId,offer:pc.localDescription});
  }catch(err){toast('无法建立实时音频连接：'+err.message);}
