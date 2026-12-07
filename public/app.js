@@ -91,10 +91,10 @@ socket.on('round:start',d=>{singSingerId=d.singerId||null;playSfx('start');anima
  const form=$('answerForm');if(form)form.onsubmit=e=>{e.preventDefault();submitAnswer($('answerInput').value)};
  const audio=$('audio');const wait=Math.max(0,d.startedAt-(Date.now()+serverClockOffset));
  clearTimeout(clipStopTimer);audio.volume=Number($('volumeControl').value)/100;
- const playNow=()=>{if(d.mode==='sing'){audio.pause();audio.controls=false;show('manualPlayBtn',false);return;}
+ const playNow=()=>{if(d.mode==='sing'){audio.pause();audio.controls=false;audio.classList.remove('audio-visible');show('manualPlayBtn',false);return;}
   audio.pause();audio.src=d.audioUrl||audio.src;audio.load();audio.muted=false;
   audio.volume=Number($('volumeControl').value)/100;
-  audio.controls=true;
+  audio.controls=true;audio.classList.add('audio-visible');
   audio.setAttribute('playsinline','');audio.setAttribute('webkit-playsinline','');
   show('manualPlayBtn',false);
   $('feedback').textContent='请使用下方播放器的 ▶ 按钮播放。';
