@@ -97,3 +97,6 @@
 #uploadForm textarea{width:100%;min-height:78px;border-radius:10px;border:1px solid #4c416f;background:#100e27;color:#fff;padding:11px 13px;font:13px 'Noto Sans SC';resize:vertical;outline:none}#uploadForm textarea:focus{border-color:var(--cyan);box-shadow:0 0 0 3px #4deaff18}
 
 .sing-live-status{color:#79f5c5}.sing-panel audio{background:#100e27;border-radius:10px}.sing-panel #singLiveAudio{width:100%;min-height:34px}
+
+/* Native iOS audio controls for reliable manual playback */
+#audio{display:none;width:100%;max-width:520px;height:48px;margin:12px auto;border-radius:10px;background:#fff}#audio.audio-visible{display:block}
